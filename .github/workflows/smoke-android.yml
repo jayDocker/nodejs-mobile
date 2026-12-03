@@ -1,0 +1,105 @@
+name: Android Smoke
+
+# Boots the testnode app on an x86_64 emulator with a prebuilt libnode and runs
+# the instrumentation smoke (tools/mobile-test/android/testnode/.../NodeSmokeTest).
+# Reuses the combined artifact from a Build run, so a smoke pass is minutes, not
+# the full build.
+
+on:
+  workflow_call:
+    inputs:
+      build_run_id:
+        type: string
+        required: false
+        default: ''
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: 'Build run id that produced nodejs-mobile-android'
+        required: false
+        default: '47047743121'
+  push:
+    branches: [smoke]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  BUILD_RUN_ID: ${{ inputs.build_run_id || '47047743121' }}
+  EMULATOR_API_LEVEL: 30
+  TARGET_ARCH: x86_64
+  TESTNODE_NDK_VERSION: 27.3.13750724
+
+jobs:
+  android-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download libnode artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: nodejs-mobile-android
+          run-id: ${{ env.BUILD_RUN_ID }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: nm-android
+
+      - name: Stage libnode for the emulator ABI
+        run: |
+          mkdir -p "out_android/${TARGET_ARCH}"
+          cp "nm-android/bin/${TARGET_ARCH}/libnode.so" "out_android/${TARGET_ARCH}/libnode.so"
+          ls -l "out_android/${TARGET_ARCH}"
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Install testnode NDK
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" "ndk;$TESTNODE_NDK_VERSION"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run instrumentation smoke on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ env.EMULATOR_API_LEVEL }}
+          target: default
+          arch: x86_64
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: |
+            set -e
+            adb wait-for-device
+            cd tools/mobile-test/android/testnode
+            gradle --no-daemon -PtestnodeSkipTestAssets=true -PtestnodeAbis=x86_64 connectedDebugAndroidTest
+
+      - name: Dump logcat on failure
+        if: failure()
+        run: adb logcat -d -v raw -s TestNode:V -s nodejs > logcat.txt || true
+
+      - name: Upload reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-smoke-reports
+          path: |
+            logcat.txt
+            tools/mobile-test/android/testnode/app/build/reports/androidTests/**
+            tools/mobile-test/android/testnode/app/build/outputs/androidTest-results/**

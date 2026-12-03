@@ -42,28 +42,34 @@ public class MainActivity extends Activity {
             return;
         }
         String nodeSubstituteDir=getIntent().getStringExtra("substitutedir");
+        // Per-launch token (see native-lib.cpp): passed out-of-band as its own
+        // extra so it never leaks into the test's process.argv. Names the verdict
+        // file the native code / proxy use.
+        final String runToken = getIntent().getStringExtra("runtoken");
 
         if (nodeArgs.startsWith("-p")) {
-            RunNode("node " + nodeArgs);
+            RunNode("node " + nodeArgs, runToken);
         } else {
             final String testFolderPath = this.getBaseContext().getFilesDir().getAbsolutePath() + "/test/";
-            final String mainjsPath = testFolderPath + "main-test.js";
             String[] parts = nodeArgs.split(" ");
             String newArgs = "";
-            // Node input flags go before main-test.js
+            // Substring replacement (not a startsWith prefix check) so a path
+            // embedded inside a flag is also rewritten to the on-device test dir,
+            // e.g. --test-reporter=./test/common/test-error-reporter.js. Mirrors
+            // the iOS main.m rewriter; the prefix check missed flag-embedded paths
+            // and broke node:test-style tests with ERR_MODULE_NOT_FOUND.
             for (int i = 0; i < ( parts.length ); i++) {
-                if (nodeSubstituteDir == null) {
-                    newArgs += parts[i] + " ";
-                } else if(parts[i].startsWith("./test/")) {
-                    newArgs += parts[i].replace("./test/",testFolderPath) + " ";
-                } else {
-                    //if there is a dir to substitute in the node arguments, do it.
-                    newArgs += parts[i].replace(nodeSubstituteDir,testFolderPath) + " ";
+                String a = parts[i];
+                if (nodeSubstituteDir != null) {
+                    a = a.replace(nodeSubstituteDir, testFolderPath);
                 }
+                a = a.replace("./test/", testFolderPath);
+                newArgs += a + " ";
             }
-            // Last arg is the test filename
-            newArgs = "node -r " + mainjsPath + " " + newArgs;
-            RunNode(newArgs);
+            // Run node directly on the test file; the verdict comes from the
+            // native exit-code -> sandbox result file, no -r marker shim needed.
+            newArgs = "node " + newArgs;
+            RunNode(newArgs, runToken);
         }
     }
 
@@ -71,9 +77,9 @@ public class MainActivity extends Activity {
      * A native method that is implemented by the 'native-lib' native library,
      * which is packaged with this application.
      */
-    public native Integer startNodeWithArguments(String[] arguments, String nodePath, boolean redirectOutputToLogcat);
+    public native Integer startNodeWithArguments(String[] arguments, String nodePath, boolean redirectOutputToLogcat, String runToken);
 
-    private void RunNode(String args) {
+    private void RunNode(String args, final String runToken) {
         Log.v(TAG, "Args: " + args);
 
         final String testFolderPath = this.getBaseContext().getFilesDir().getAbsolutePath();
@@ -85,15 +91,33 @@ public class MainActivity extends Activity {
                 startNodeWithArguments(
                         parts,
                         testFolderPath,
-                        true);
+                        true,
+                        runToken);
             }
         });
         mainNodeThread.setUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
-            //If the node thread throws some exception, let's say the test fails.
+            //If the node thread throws a Java exception, record FAIL in the
+            //verdict file the proxy reads (mirrors the native atexit fallback).
+            //Write only if no verdict exists yet: the native post-run write
+            //(PASS/FAIL) runs inside the JNI call and completes before any
+            //exception could surface on this thread, so honour it rather than
+            //clobber it.
             public void uncaughtException(Thread t, Throwable e) {
-                Log.i(TAG, "RESULT:FAIL");
+                File rf = new File(testFolderPath + "/result-" + runToken + ".txt");
+                if (rf.exists()) return;
+                try (FileWriter w = new FileWriter(rf)) {
+                    w.write("FAIL\n");
+                } catch (IOException ignored) {}
             }
         });
+        // The proxy may retry a failed launch only if this per-token marker
+        // is absent after force-stop. Persist it before any Node code can run,
+        // so a JS failure, native crash or hang is never retried as transport.
+        try {
+            new File(testFolderPath + "/started-" + runToken + ".txt").createNewFile();
+        } catch (IOException e) {
+            throw new IllegalStateException("Cannot acknowledge Node test startup", e);
+        }
         mainNodeThread.start();
     }
 

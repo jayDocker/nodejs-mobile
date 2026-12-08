@@ -1,9 +1,9 @@
 diff --git a/b/.github/workflows/build-mobile.yml b/b/.github/workflows/build-mobile.yml
 new file mode 100644
-index 0000000000..fcfa5c4e14
+index 0000000000..b0c64ef8bf
 --- /dev/null
 +++ b/b/.github/workflows/build-mobile.yml
-@@ -0,0 +1,304 @@
+@@ -0,0 +1,301 @@
 +name: Build
 +
 +on:
@@ -235,10 +235,7 @@ index 0000000000..fcfa5c4e14
 +          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
 +          disable-animations: true
 +          script: |
-+            set -e
-+            adb wait-for-device
-+            cd tools/mobile-test/android/testnode
-+            gradle --no-daemon -PtestnodeSkipTestAssets=true -PtestnodeAbis=x86_64 connectedDebugAndroidTest
++            adb wait-for-device && gradle -p tools/mobile-test/android/testnode --no-daemon -PtestnodeSkipTestAssets=true -PtestnodeAbis=x86_64 connectedDebugAndroidTest
 +
 +      - name: Dump logcat on failure
 +        if: failure()
@@ -310,10 +307,10 @@ index 0000000000..fcfa5c4e14
 +          name: node-ios-*
 diff --git a/b/.github/workflows/smoke-android.yml b/b/.github/workflows/smoke-android.yml
 new file mode 100644
-index 0000000000..d7346b5f00
+index 0000000000..236bafcbfd
 --- /dev/null
 +++ b/b/.github/workflows/smoke-android.yml
-@@ -0,0 +1,120 @@
+@@ -0,0 +1,117 @@
 +name: Android Smoke
 +
 +# Boots the testnode app on an x86_64 emulator with a prebuilt libnode and runs
@@ -413,10 +410,7 @@ index 0000000000..d7346b5f00
 +          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
 +          disable-animations: true
 +          script: |
-+            set -e
-+            adb wait-for-device
-+            cd tools/mobile-test/android/testnode
-+            gradle --no-daemon -PtestnodeSkipTestAssets=true -PtestnodeAbis=x86_64 connectedDebugAndroidTest
++            adb wait-for-device && gradle -p tools/mobile-test/android/testnode --no-daemon -PtestnodeSkipTestAssets=true -PtestnodeAbis=x86_64 connectedDebugAndroidTest
 +
 +      - name: Dump logcat on failure
 +        if: failure()

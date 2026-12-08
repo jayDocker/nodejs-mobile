@@ -1,5 +1,5 @@
-file	644	2c72a1a0443bf93a888af160fbc0cffaa161c9df4fb7f94f5fc3c6f89125a19b	.github/workflows/build-mobile.yml
-file	644	f7ace81e93e9348d464cbdbf13fca1d5e013f17c29dbc994c591f5e02646306f	.github/workflows/smoke-android.yml
+file	644	eef0840374ed8c41f1c2369cdf6b36d5a9447eef031fcb8137b3f6204bf98ca0	.github/workflows/build-mobile.yml
+file	644	0b42a0528a342f6913666e59e9dd49e4f67f2d3de237f74d3b82aa3c678157a3	.github/workflows/smoke-android.yml
 deleted	-	-	.npmrc
 file	644	6f6e4f297e9e8e04faff305394ce276fc1dcbc34e4ae9db12842dba48ab30742	README.md
 file	644	7ebb796f489fb08d4ab7124b927ee958d231e407da9295b01b65bfcc262ac6f7	android_configure.py

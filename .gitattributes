@@ -5,3 +5,8 @@ deps/npm/bin/npx text eol=lf
 deps/corepack/shims/corepack text eol=lf
 tools/msvs/find_python.cmd text eol=crlf
 doc/**/*.md text eol=lf
+recipe/mobile.patch -text
+recipe/manifest.tsv text eol=lf
+recipe/changed-paths.txt text eol=lf
+recipe/upstream-base.txt text eol=lf
+recipe/blob/** -text

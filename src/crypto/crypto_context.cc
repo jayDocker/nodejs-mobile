@@ -430,12 +430,16 @@ TrustStatus IsTrustDictionaryTrustedForPolicy(CFDictionaryRef trust_dict,
                ? TrustStatus::TRUSTED
                : TrustStatus::UNSPECIFIED;
   }
-#endif // TARGET_OS_OSX
 
   // kSecTrustSettingsResultTrustAsRoot can only be applied to non-root certs.
   return (trust_settings_result == kSecTrustSettingsResultTrustAsRoot)
              ? TrustStatus::TRUSTED
              : TrustStatus::UNSPECIFIED;
+#else   // !TARGET_OS_OSX
+  // The trust-settings APIs above are macOS-only; iOS uses the
+  // SecCertificate-based evaluation path instead.
+  return TrustStatus::UNSPECIFIED;
+#endif  // TARGET_OS_OSX
 }
 
 TrustStatus IsTrustSettingsTrustedForPolicy(CFArrayRef trust_settings,

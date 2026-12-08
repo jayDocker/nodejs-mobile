@@ -69,7 +69,6 @@ jobs:
         config:
           - { os: macos-15, target_arch: arm64, xcode: 16.4 }
           - { os: macos-15, target_arch: arm64-simulator, xcode: 16.4 }
-          - { os: macos-13, target_arch: x64-simulator, xcode: 15.2 }
 
     runs-on: ${{ matrix.config.os }}
     env:
@@ -162,6 +161,95 @@ jobs:
       - uses: geekyeggo/delete-artifact@v5
         with:
           name: node-android-*
+
+  smoke-android:
+    runs-on: ubuntu-24.04
+    needs: combine-android
+    timeout-minutes: 45
+    env:
+      SMOKE_ABI: x86_64
+      SMOKE_API_LEVEL: 30
+      TESTNODE_NDK_VERSION: 27.3.13750724
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download combined artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: nodejs-mobile-android
+          path: nm-android
+
+      - name: Stage libnode for the emulator ABI
+        run: |
+          mkdir -p "out_android/${SMOKE_ABI}"
+          cp "nm-android/bin/${SMOKE_ABI}/libnode.so" "out_android/${SMOKE_ABI}/libnode.so"
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Install testnode NDK
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" "ndk;$TESTNODE_NDK_VERSION"
+
+      - name: Install emulator runtime libs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libpulse0 libnss3
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -c /dev/kvm || { echo "::error::/dev/kvm missing - runner has no KVM"; exit 1; }
+
+      - name: Build test APKs
+        run: |
+          cd tools/mobile-test/android/testnode
+          gradle --no-daemon -PtestnodeSkipTestAssets=true -PtestnodeAbis=x86_64 \
+            assembleDebug assembleDebugAndroidTest
+
+      - name: Run instrumentation smoke on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ env.SMOKE_API_LEVEL }}
+          target: default
+          arch: x86_64
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: |
+            set -e
+            adb wait-for-device
+            cd tools/mobile-test/android/testnode
+            gradle --no-daemon -PtestnodeSkipTestAssets=true -PtestnodeAbis=x86_64 connectedDebugAndroidTest
+
+      - name: Dump logcat on failure
+        if: failure()
+        run: |
+          adb start-server || true
+          timeout 30s adb logcat -d -v raw -s TestNode:V -s nodejs > logcat.txt || true
+          tail -100 logcat.txt || true
+
+      - name: Upload reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-smoke-reports
+          path: |
+            logcat.txt
+            tools/mobile-test/android/testnode/app/build/reports/androidTests/**
+            tools/mobile-test/android/testnode/app/build/outputs/androidTest-results/**
 
   combine-ios:
     strategy:

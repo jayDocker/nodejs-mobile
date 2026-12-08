@@ -1,0 +1,20 @@
+name: Probe macOS Runners
+on:
+  workflow_dispatch:
+
+jobs:
+  macos-14:
+    runs-on: macos-14
+    timeout-minutes: 20
+    steps:
+      - run: uname -a && sw_vers
+  macos-15:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - run: uname -a && sw_vers
+  macos-latest:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - run: uname -a && sw_vers

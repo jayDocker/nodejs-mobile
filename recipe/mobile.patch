@@ -1,9 +1,9 @@
 diff --git a/b/.github/workflows/build-mobile.yml b/b/.github/workflows/build-mobile.yml
 new file mode 100644
-index 0000000000..0d91f68efe
+index 0000000000..fcfa5c4e14
 --- /dev/null
 +++ b/b/.github/workflows/build-mobile.yml
-@@ -0,0 +1,216 @@
+@@ -0,0 +1,304 @@
 +name: Build
 +
 +on:
@@ -75,7 +75,6 @@ index 0000000000..0d91f68efe
 +        config:
 +          - { os: macos-15, target_arch: arm64, xcode: 16.4 }
 +          - { os: macos-15, target_arch: arm64-simulator, xcode: 16.4 }
-+          - { os: macos-13, target_arch: x64-simulator, xcode: 15.2 }
 +
 +    runs-on: ${{ matrix.config.os }}
 +    env:
@@ -169,6 +168,95 @@ index 0000000000..0d91f68efe
 +        with:
 +          name: node-android-*
 +
++  smoke-android:
++    runs-on: ubuntu-24.04
++    needs: combine-android
++    timeout-minutes: 45
++    env:
++      SMOKE_ABI: x86_64
++      SMOKE_API_LEVEL: 30
++      TESTNODE_NDK_VERSION: 27.3.13750724
++    steps:
++      - uses: actions/checkout@v4
++
++      - name: Download combined artifact
++        uses: actions/download-artifact@v4
++        with:
++          name: nodejs-mobile-android
++          path: nm-android
++
++      - name: Stage libnode for the emulator ABI
++        run: |
++          mkdir -p "out_android/${SMOKE_ABI}"
++          cp "nm-android/bin/${SMOKE_ABI}/libnode.so" "out_android/${SMOKE_ABI}/libnode.so"
++
++      - name: Set up JDK
++        uses: actions/setup-java@v4
++        with:
++          distribution: temurin
++          java-version: '17'
++
++      - name: Set up Gradle
++        uses: gradle/actions/setup-gradle@v4
++        with:
++          gradle-version: '8.7'
++
++      - name: Install testnode NDK
++        run: |
++          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
++          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" "ndk;$TESTNODE_NDK_VERSION"
++
++      - name: Install emulator runtime libs
++        run: |
++          sudo apt-get update
++          sudo apt-get install -y libpulse0 libnss3
++
++      - name: Enable KVM
++        run: |
++          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
++            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
++          sudo udevadm control --reload-rules
++          sudo udevadm trigger --name-match=kvm
++          test -c /dev/kvm || { echo "::error::/dev/kvm missing - runner has no KVM"; exit 1; }
++
++      - name: Build test APKs
++        run: |
++          cd tools/mobile-test/android/testnode
++          gradle --no-daemon -PtestnodeSkipTestAssets=true -PtestnodeAbis=x86_64 \
++            assembleDebug assembleDebugAndroidTest
++
++      - name: Run instrumentation smoke on emulator
++        uses: reactivecircus/android-emulator-runner@v2
++        with:
++          api-level: ${{ env.SMOKE_API_LEVEL }}
++          target: default
++          arch: x86_64
++          force-avd-creation: false
++          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
++          disable-animations: true
++          script: |
++            set -e
++            adb wait-for-device
++            cd tools/mobile-test/android/testnode
++            gradle --no-daemon -PtestnodeSkipTestAssets=true -PtestnodeAbis=x86_64 connectedDebugAndroidTest
++
++      - name: Dump logcat on failure
++        if: failure()
++        run: |
++          adb start-server || true
++          timeout 30s adb logcat -d -v raw -s TestNode:V -s nodejs > logcat.txt || true
++          tail -100 logcat.txt || true
++
++      - name: Upload reports
++        if: failure()
++        uses: actions/upload-artifact@v4
++        with:
++          name: android-smoke-reports
++          path: |
++            logcat.txt
++            tools/mobile-test/android/testnode/app/build/reports/androidTests/**
++            tools/mobile-test/android/testnode/app/build/outputs/androidTest-results/**
++
 +  combine-ios:
 +    strategy:
 +      matrix:
@@ -220,6 +308,132 @@ index 0000000000..0d91f68efe
 +      - uses: geekyeggo/delete-artifact@v5
 +        with:
 +          name: node-ios-*
+diff --git a/b/.github/workflows/smoke-android.yml b/b/.github/workflows/smoke-android.yml
+new file mode 100644
+index 0000000000..d7346b5f00
+--- /dev/null
++++ b/b/.github/workflows/smoke-android.yml
+@@ -0,0 +1,120 @@
++name: Android Smoke
++
++# Boots the testnode app on an x86_64 emulator with a prebuilt libnode and runs
++# the instrumentation smoke (tools/mobile-test/android/testnode/.../NodeSmokeTest).
++# Reuses the combined artifact from a Build run, so a smoke pass is minutes, not
++# the full build.
++
++on:
++  workflow_call:
++    inputs:
++      build_run_id:
++        type: string
++        required: false
++        default: ''
++  workflow_dispatch:
++    inputs:
++      build_run_id:
++        description: 'Build run id that produced nodejs-mobile-android'
++        required: false
++        default: '47047743121'
++  push:
++    branches: [smoke]
++
++permissions:
++  contents: read
++  actions: read
++
++env:
++  BUILD_RUN_ID: ${{ inputs.build_run_id || '47047743121' }}
++  EMULATOR_API_LEVEL: 30
++  TARGET_ARCH: x86_64
++  TESTNODE_NDK_VERSION: 27.3.13750724
++
++jobs:
++  android-smoke:
++    runs-on: ubuntu-24.04
++    timeout-minutes: 60
++    steps:
++      - uses: actions/checkout@v4
++
++      - name: Download libnode artifact
++        uses: actions/download-artifact@v4
++        with:
++          name: nodejs-mobile-android
++          run-id: ${{ env.BUILD_RUN_ID }}
++          github-token: ${{ secrets.GITHUB_TOKEN }}
++          path: nm-android
++
++      - name: Stage libnode for the emulator ABI
++        run: |
++          mkdir -p "out_android/${TARGET_ARCH}"
++          cp "nm-android/bin/${TARGET_ARCH}/libnode.so" "out_android/${TARGET_ARCH}/libnode.so"
++          ls -l "out_android/${TARGET_ARCH}"
++
++      - name: Set up JDK
++        uses: actions/setup-java@v4
++        with:
++          distribution: temurin
++          java-version: '17'
++
++      - name: Set up Gradle
++        uses: gradle/actions/setup-gradle@v4
++        with:
++          gradle-version: '8.7'
++
++      - name: Install testnode NDK
++        run: |
++          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
++          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" "ndk;$TESTNODE_NDK_VERSION"
++
++      - name: Install emulator runtime libs
++        run: |
++          sudo apt-get update
++          sudo apt-get install -y libpulse0 libnss3
++
++      - name: Enable KVM
++        run: |
++          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
++            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
++          sudo udevadm control --reload-rules
++          sudo udevadm trigger --name-match=kvm
++          test -c /dev/kvm || { echo "::error::/dev/kvm missing - runner has no KVM"; exit 1; }
++
++      - name: Build test APKs (host only)
++        run: |
++          cd tools/mobile-test/android/testnode
++          gradle --no-daemon -PtestnodeSkipTestAssets=true -PtestnodeAbis=x86_64 \
++            assembleDebug assembleDebugAndroidTest
++
++      - name: Run instrumentation smoke on emulator
++        uses: reactivecircus/android-emulator-runner@v2
++        with:
++          api-level: ${{ env.EMULATOR_API_LEVEL }}
++          target: default
++          arch: x86_64
++          force-avd-creation: false
++          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
++          disable-animations: true
++          script: |
++            set -e
++            adb wait-for-device
++            cd tools/mobile-test/android/testnode
++            gradle --no-daemon -PtestnodeSkipTestAssets=true -PtestnodeAbis=x86_64 connectedDebugAndroidTest
++
++      - name: Dump logcat on failure
++        if: failure()
++        run: |
++          adb start-server || true
++          timeout 30s adb logcat -d -v raw -s TestNode:V -s nodejs > logcat.txt || true
++          tail -100 logcat.txt || true
++
++      - name: Upload reports
++        if: failure()
++        uses: actions/upload-artifact@v4
++        with:
++          name: android-smoke-reports
++          path: |
++            logcat.txt
++            tools/mobile-test/android/testnode/app/build/reports/androidTests/**
++            tools/mobile-test/android/testnode/app/build/outputs/androidTest-results/**
 diff --git a/a/README.md b/b/README.md
 index d14fba943d..d674c5d3e8 100644
 --- a/a/README.md
@@ -3359,7 +3573,7 @@ index 18bdeeb467..06ecab982f 100644
    ],
  }
 diff --git a/a/src/crypto/crypto_context.cc b/b/src/crypto/crypto_context.cc
-index fd56e8e934..f6fb2bc9ed 100644
+index fd56e8e934..d3ac73afc7 100644
 --- a/a/src/crypto/crypto_context.cc
 +++ b/b/src/crypto/crypto_context.cc
 @@ -341,6 +341,9 @@ bool isSelfIssued(X509* cert) {
@@ -3372,15 +3586,19 @@ index fd56e8e934..f6fb2bc9ed 100644
    // Trust settings may be scoped to a single application
    // skip as this is not supported
    if (CFDictionaryContainsKey(trust_dict, kSecTrustSettingsApplication)) {
-@@ -427,6 +430,7 @@ TrustStatus IsTrustDictionaryTrustedForPolicy(CFDictionaryRef trust_dict,
-                ? TrustStatus::TRUSTED
-                : TrustStatus::UNSPECIFIED;
-   }
-+#endif // TARGET_OS_OSX
- 
-   // kSecTrustSettingsResultTrustAsRoot can only be applied to non-root certs.
+@@ -432,6 +435,11 @@ TrustStatus IsTrustDictionaryTrustedForPolicy(CFDictionaryRef trust_dict,
    return (trust_settings_result == kSecTrustSettingsResultTrustAsRoot)
-@@ -503,6 +507,8 @@ bool IsCertificateTrustedForPolicy(X509* cert, SecCertificateRef ref) {
+              ? TrustStatus::TRUSTED
+              : TrustStatus::UNSPECIFIED;
++#else   // !TARGET_OS_OSX
++  // The trust-settings APIs above are macOS-only; iOS uses the
++  // SecCertificate-based evaluation path instead.
++  return TrustStatus::UNSPECIFIED;
++#endif  // TARGET_OS_OSX
+ }
+ 
+ TrustStatus IsTrustSettingsTrustedForPolicy(CFArrayRef trust_settings,
+@@ -503,6 +511,8 @@ bool IsCertificateTrustedForPolicy(X509* cert, SecCertificateRef ref) {
    bool trust_evaluated = false;
    bool is_self_issued = isSelfIssued(cert);
  
@@ -3389,7 +3607,7 @@ index fd56e8e934..f6fb2bc9ed 100644
    // Evaluate user trust domain, then admin. User settings can override
    // admin (and both override the system domain, but we don't check that).
    for (const auto& trust_domain :
-@@ -541,6 +547,14 @@ bool IsCertificateTrustedForPolicy(X509* cert, SecCertificateRef ref) {
+@@ -541,6 +551,14 @@ bool IsCertificateTrustedForPolicy(X509* cert, SecCertificateRef ref) {
        CFRelease(trust_settings);
      }
    }
@@ -7368,16 +7586,17 @@ index 0000000000..796b96d1c4
 +/build
 diff --git a/b/tools/mobile-test/android/testnode/app/CMakeLists.txt b/b/tools/mobile-test/android/testnode/app/CMakeLists.txt
 new file mode 100644
-index 0000000000..1b1359d9ea
+index 0000000000..e981b73b23
 --- /dev/null
 +++ b/b/tools/mobile-test/android/testnode/app/CMakeLists.txt
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,59 @@
 +# For more information about using CMake with Android Studio, read the
 +# documentation: https://d.android.com/studio/projects/add-native-code.html
 +
 +# Sets the minimum version of CMake required to build the native library.
 +
-+cmake_minimum_required(VERSION 3.4.1)
++cmake_minimum_required(VERSION 3.22.1)
++project(testnode)
 +
 +# Creates and names a library, sets it as either STATIC
 +# or SHARED, and provides the relative paths to its source code.
@@ -7433,60 +7652,91 @@ index 0000000000..1b1359d9ea
 \ No newline at end of file
 diff --git a/b/tools/mobile-test/android/testnode/app/build.gradle b/b/tools/mobile-test/android/testnode/app/build.gradle
 new file mode 100644
-index 0000000000..f528fd8dba
+index 0000000000..55bc2a551b
 --- /dev/null
 +++ b/b/tools/mobile-test/android/testnode/app/build.gradle
-@@ -0,0 +1,51 @@
-+apply plugin: 'com.android.application'
+@@ -0,0 +1,82 @@
++plugins {
++    id 'com.android.application'
++}
 +
 +android {
-+    compileSdkVersion 26
++    namespace 'nodejsmobile.test.testnode'
++    compileSdk 34
++    ndkVersion '27.3.13750724'
++
 +    defaultConfig {
-+        applicationId "nodejsmobile.test.testnode"
-+        minSdkVersion 24
-+        targetSdkVersion 26
++        applicationId 'nodejsmobile.test.testnode'
++        minSdk 24
++        targetSdk 34
 +        versionCode 1
-+        versionName "1.0"
-+        ndkVersion "24.0.8215888"
-+        testInstrumentationRunner "android.support.test.runner.AndroidJUnitRunner"
++        versionName '1.0'
++        // Self-driving real-device smoke (BrowserStack Espresso) — see
++        // src/androidTest/.../NodeSmokeTest.java.
++        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
++
 +        externalNativeBuild {
 +            cmake {
-+                cppFlags "-fexceptions"
-+                arguments "-DANDROID_STL=c++_shared"
++                cppFlags '-fexceptions'
++                arguments '-DANDROID_STL=c++_shared'
 +            }
 +        }
 +        ndk {
-+            abiFilters "armeabi-v7a", "arm64-v8a", "x86_64"
++            // CMake imports a prebuilt libnode.so per ABI, so only build ABIs
++            // that have one in out_android/. CI builds a single ABI (x86_64 for
++            // the emulator) and sets ORG_GRADLE_PROJECT_testnodeAbis=x86_64.
++            def abis = (project.findProperty('testnodeAbis') ?: 'armeabi-v7a,arm64-v8a,x86_64').split(',')
++            abis.each { abiFilters.add(it.trim()) }
 +        }
 +    }
++
++    externalNativeBuild {
++        cmake {
++            path 'CMakeLists.txt'
++            version '3.22.1'
++        }
++    }
++
++    sourceSets {
++        main {
++            // The upstream test suite is bundled as assets and copied to the
++            // app's files dir on first launch; the proxy then rewrites test
++            // paths to that location (see node-android-proxy.sh). The
++            // BrowserStack smoke stages its few files via the test APK instead
++            // and sets testnodeSkipTestAssets to keep the upload small.
++            if (!(project.findProperty('testnodeSkipTestAssets') ?: 'false').toBoolean()) {
++                assets.srcDirs += '../../../../../test/'
++            }
++            // libnode.so is built by tools/android_build.sh into out_android/<abi>/.
++            jniLibs.srcDirs += '../../../../../out_android'
++        }
++    }
++
++    // person.jpg and person.jpg.gz both map to the asset key fixtures/person.jpg
++    // (the merger strips the .gz), so the gzip fixture must be excluded.
++    androidResources {
++        ignoreAssetsPatterns.add('person.jpg.gz')
++    }
++
++    compileOptions {
++        sourceCompatibility JavaVersion.VERSION_17
++        targetCompatibility JavaVersion.VERSION_17
++    }
++
 +    buildTypes {
 +        release {
 +            minifyEnabled false
 +            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
 +        }
 +    }
-+    externalNativeBuild {
-+        cmake {
-+            path "CMakeLists.txt"
-+        }
-+    }
-+    sourceSets {
-+        main {
-+            assets.srcDirs += '../../../../../test/'
-+        }
-+    }
-+    aaptOptions {
-+        ignoreAssets 'person.jpg.gz'
-+    }
 +}
 +
 +dependencies {
-+    compile fileTree(dir: 'libs', include: ['*.jar'])
-+    androidTestCompile('com.android.support.test.espresso:espresso-core:2.2.2', {
-+        exclude group: 'com.android.support', module: 'support-annotations'
-+    })
-+    compile 'com.android.support.constraint:constraint-layout:1.0.2'
-+    testCompile 'junit:junit:4.12'
++    // Instrumentation deps for the BrowserStack Espresso smoke only; the app
++    // itself has no dependencies.
++    androidTestImplementation 'androidx.test:runner:1.6.2'
++    androidTestImplementation 'androidx.test:core:1.6.1'
++    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
 +}
 diff --git a/b/tools/mobile-test/android/testnode/app/proguard-rules.pro b/b/tools/mobile-test/android/testnode/app/proguard-rules.pro
 new file mode 100644
@@ -7519,15 +7769,172 @@ index 0000000000..995ee54f0a
 +# If you keep the line number information, uncomment this to
 +# hide the original source file name.
 +#-renamesourcefileattribute SourceFile
+diff --git a/b/tools/mobile-test/android/testnode/app/src/androidTest/assets/smoke.js b/b/tools/mobile-test/android/testnode/app/src/androidTest/assets/smoke.js
+new file mode 100644
+index 0000000000..b72fc3a073
+--- /dev/null
++++ b/b/tools/mobile-test/android/testnode/app/src/androidTest/assets/smoke.js
+@@ -0,0 +1,55 @@
++'use strict';
++
++// Emulator smoke: boots Node inside the testnode app and exercises the paths
++// mobile builds historically break (sandbox fs, loopback sockets, worker env
++// cloning, version metadata).
++
++const assert = require('assert');
++const fs = require('fs');
++const path = require('path');
++const net = require('net');
++const { Worker, isMainThread, parentPort } = require('worker_threads');
++
++if (!isMainThread) {
++  parentPort.postMessage(process.versions.node);
++  return;
++}
++
++(async () => {
++  // File system round trip inside the app sandbox (filesDir/test is writable).
++  const tmp = path.join(__dirname, 'smoke.tmp');
++  fs.writeFileSync(tmp, 'ok');
++  assert.strictEqual(fs.readFileSync(tmp, 'utf8'), 'ok');
++  fs.unlinkSync(tmp);
++
++  // Loopback networking works without any permissions.
++  const server = net.createServer((socket) => socket.end('pong'));
++  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
++  const { port } = server.address();
++  const reply = await new Promise((resolve, reject) => {
++    const client = net.connect(port, '127.0.0.1', () => client.write('ping'));
++    let data = '';
++    client.on('data', (chunk) => { data += chunk; });
++    client.on('end', () => resolve(data));
++    client.on('error', reject);
++  });
++  assert.strictEqual(reply, 'pong');
++  await new Promise((resolve) => server.close(resolve));
++
++  // Default-env worker: exercises KVStore::Clone (the Android unclonable-env fix).
++  const workerNode = await new Promise((resolve, reject) => {
++    const worker = new Worker(__filename);
++    worker.once('message', resolve);
++    worker.once('error', reject);
++  });
++  assert.strictEqual(workerNode, process.versions.node);
++
++  // Mobile version stamp must track the Node upgrade.
++  assert.strictEqual(process.versions.mobile, '24.23.0');
++
++  console.log('SMOKE_OK', process.version, process.versions.mobile);
++  process.exit(0);
++})().catch((err) => {
++  console.error('SMOKE_FAIL', (err && err.stack) || err);
++  process.exit(1);
++});
+diff --git a/b/tools/mobile-test/android/testnode/app/src/androidTest/java/nodejsmobile/test/testnode/NodeSmokeTest.java b/b/tools/mobile-test/android/testnode/app/src/androidTest/java/nodejsmobile/test/testnode/NodeSmokeTest.java
+new file mode 100644
+index 0000000000..b440e8e109
+--- /dev/null
++++ b/b/tools/mobile-test/android/testnode/app/src/androidTest/java/nodejsmobile/test/testnode/NodeSmokeTest.java
+@@ -0,0 +1,89 @@
++package nodejsmobile.test.testnode;
++
++import android.content.Context;
++import android.content.Intent;
++
++import androidx.test.core.app.ActivityScenario;
++import androidx.test.ext.junit.runners.AndroidJUnit4;
++import androidx.test.platform.app.InstrumentationRegistry;
++
++import org.junit.Test;
++import org.junit.runner.RunWith;
++
++import java.io.File;
++import java.io.FileInputStream;
++import java.io.FileOutputStream;
++import java.io.IOException;
++import java.io.InputStream;
++import java.io.OutputStream;
++import java.util.UUID;
++
++import static org.junit.Assert.assertEquals;
++import static org.junit.Assert.assertTrue;
++import static org.junit.Assert.fail;
++
++/**
++ * Emulator smoke: launches MainActivity with smoke.js, then asserts the
++ * per-launch verdict file that the native layer writes. The verdict is PASS
++ * only if Node booted, ran the script and exited 0.
++ */
++@RunWith(AndroidJUnit4.class)
++public class NodeSmokeTest {
++
++    private static final int VERDICT_TIMEOUT_MS = 240_000;
++    private static final int POLL_INTERVAL_MS = 1_000;
++
++    @Test
++    public void nodeBootsAndRunsSmokeScript() throws Exception {
++        Context appCtx = InstrumentationRegistry.getInstrumentation().getTargetContext();
++        Context testCtx = InstrumentationRegistry.getInstrumentation().getContext();
++
++        File filesDir = appCtx.getFilesDir();
++        File testDir = new File(filesDir, "test");
++        testDir.mkdirs();
++
++        copyAsset(testCtx, "smoke.js", new File(testDir, "smoke.js"));
++
++        String token = UUID.randomUUID().toString().substring(0, 8);
++        File verdictFile = new File(filesDir, "result-" + token + ".txt");
++        if (verdictFile.exists()) {
++            assertTrue("stale verdict file could not be removed", verdictFile.delete());
++        }
++
++        Intent intent = new Intent(appCtx, MainActivity.class);
++        intent.putExtra("nodeargs", new File(testDir, "smoke.js").getAbsolutePath());
++        intent.putExtra("runtoken", token);
++
++        try (ActivityScenario<MainActivity> ignored = ActivityScenario.launch(intent)) {
++            long deadline = System.currentTimeMillis() + VERDICT_TIMEOUT_MS;
++            while (System.currentTimeMillis() < deadline) {
++                if (verdictFile.exists()) {
++                    assertEquals("node smoke verdict", "PASS", readAll(verdictFile).trim());
++                    return;
++                }
++                Thread.sleep(POLL_INTERVAL_MS);
++            }
++        }
++        fail("no verdict file after " + (VERDICT_TIMEOUT_MS / 1000)
++                + "s - node did not finish (see logcat tag TestNode)");
++    }
++
++    private static void copyAsset(Context testCtx, String name, File dest) throws IOException {
++        try (InputStream in = testCtx.getAssets().open(name);
++             OutputStream out = new FileOutputStream(dest)) {
++            byte[] buf = new byte[8192];
++            int n;
++            while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
++        }
++    }
++
++    private static String readAll(File f) throws IOException {
++        try (InputStream in = new FileInputStream(f)) {
++            StringBuilder sb = new StringBuilder();
++            byte[] buf = new byte[4096];
++            int n;
++            while ((n = in.read(buf)) != -1) sb.append(new String(buf, 0, n, "UTF-8"));
++            return sb.toString();
++        }
++    }
++}
 diff --git a/b/tools/mobile-test/android/testnode/app/src/main/AndroidManifest.xml b/b/tools/mobile-test/android/testnode/app/src/main/AndroidManifest.xml
 new file mode 100644
-index 0000000000..eb51da989b
+index 0000000000..76a0814bf2
 --- /dev/null
 +++ b/b/tools/mobile-test/android/testnode/app/src/main/AndroidManifest.xml
 @@ -0,0 +1,24 @@
 +<?xml version="1.0" encoding="utf-8"?>
-+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-+    package="nodejsmobile.test.testnode">
++<manifest xmlns:android="http://schemas.android.com/apk/res/android">
++
++    <uses-permission android:name="android.permission.INTERNET"/>
 +
 +    <application
 +        android:allowBackup="true"
@@ -7536,20 +7943,18 @@ index 0000000000..eb51da989b
 +        android:roundIcon="@mipmap/ic_launcher_round"
 +        android:supportsRtl="true"
 +        android:theme="@style/AppTheme">
-+        <activity android:name=".MainActivity"
-+            android:screenOrientation="portrait" >
++        <activity
++            android:name=".MainActivity"
++            android:exported="true"
++            android:screenOrientation="portrait">
 +            <intent-filter>
 +                <action android:name="android.intent.action.MAIN" />
-+
 +                <category android:name="android.intent.category.LAUNCHER" />
 +            </intent-filter>
 +        </activity>
 +    </application>
 +
-+    <uses-permission android:name="android.permission.INTERNET"/>
-+    <uses-permission android:name="android.permission.WRITE_INTERNAL_STORAGE" />
 +</manifest>
-\ No newline at end of file
 diff --git a/b/tools/mobile-test/android/testnode/app/src/main/assets/main-test.js b/b/tools/mobile-test/android/testnode/app/src/main/assets/main-test.js
 new file mode 100644
 index 0000000000..d307528ab6
@@ -7580,16 +7985,18 @@ index 0000000000..d307528ab6
 +process.exit = remappedExit;
 diff --git a/b/tools/mobile-test/android/testnode/app/src/main/cpp/native-lib.cpp b/b/tools/mobile-test/android/testnode/app/src/main/cpp/native-lib.cpp
 new file mode 100644
-index 0000000000..627b58cf54
+index 0000000000..4e3901665f
 --- /dev/null
 +++ b/b/tools/mobile-test/android/testnode/app/src/main/cpp/native-lib.cpp
-@@ -0,0 +1,162 @@
+@@ -0,0 +1,260 @@
 +#include <jni.h>
 +#include <string>
 +#include <stdlib.h>
 +#include <stdio.h>
++#include <string.h>
 +#include <pthread.h>
 +#include <unistd.h>
++#include <sys/types.h>
 +#include <android/log.h>
 +
 +namespace node {
@@ -7608,12 +8015,62 @@ index 0000000000..627b58cf54
 +const char *TAG = "TestNode";
 +JNIEnv* cacheEnvPointer = NULL;
 +
++// Per-launch verdict file in the app sandbox. The proxy reads the test's real
++// exit code from this private file (a durable channel) instead of scraping the
++// shared, lossy logcat for a marker line. Named with the per-launch token so a
++// stale file or a spawned grandchild (a fresh exec, no JNI call -> empty path)
++// can't be mistaken for this launch's verdict; g_launch_pid guards the writer so
++// only the launching process writes.
++static char g_result_file[1024] = {0};
++static pid_t g_launch_pid = 0;
++static bool g_result_written = false;
++
++static void write_result(const char* verdict) {
++    if (g_result_file[0] == '\0' || getpid() != g_launch_pid) return;
++    FILE* f = fopen(g_result_file, "w");
++    if (f) { fputs(verdict, f); fclose(f); g_result_written = true; }
++}
++
++// Loaded via NODE_OPTIONS=--require, which (unlike a command-line flag) stays
++// out of process.execArgv, so tests that assert on it are unaffected. Keep in
++// sync with the copy in ios/testnode/testnode/NodeRunner.mm.
++static const char* kExitVerdictHookJS = R"JS('use strict';
++// Written at launch by the testnode harness; see native-lib.cpp.
++// process.exit() leaves through libc exit(), so node::Start() never returns and
++// the native verdict write is skipped. This handler is the only place the real
++// exit code is observable on that path.
++// It requires nothing until the process is already exiting, so it adds no
++// entries to process.moduleLoadList -- which test-bootstrap-modules asserts on.
++try {
++  const f = process.env.NODEJS_MOBILE_TEST_VERDICT_FILE;
++  if (f) {
++    process.on('exit', (code) => {
++      try {
++        if (!require('node:worker_threads').isMainThread) return;
++        require('node:fs').writeFileSync(f, code === 0 ? 'PASS\n' : 'FAIL\n');
++      } catch {}
++    });
++  }
++} catch {}
++)JS";
++
++static bool result_file_exists() {
++    if (g_result_file[0] == '\0') return false;
++    FILE* f = fopen(g_result_file, "r");
++    if (!f) return false;
++    fclose(f);
++    return true;
++}
++
 +void AtExitHook()
 +{
-+    // If the process is exiting, we might has well say it has failed,
-+    //because if it doesn't have a RESULT line before, it will block
-+    //the test suite until a timeout occurs.
-+    fprintf(stdout,"RESULT:FAIL\n");
++    // startNode did not return: a crash, an abort, or an explicit process.exit()
++    // (which routes through node::Exit -> libc exit() and never unwinds to us).
++    // The exit() case is now covered by the JS hook above, so check the file
++    // rather than only our own flag — otherwise this would overwrite the real
++    // verdict it just wrote. Anything that reaches here with no file at all
++    // terminated abnormally, and FAIL is the correct verdict.
++    if (!g_result_written && !result_file_exists()) write_result("FAIL\n");
 +}
 +
 +extern "C"
@@ -7623,13 +8080,62 @@ index 0000000000..627b58cf54
 +        jobject /* this */,
 +        jobjectArray arguments,
 +        jstring nodePath,
-+        jboolean redirectOutputToLogcat) {
++        jboolean redirectOutputToLogcat,
++        jstring runToken) {
 +
 +
 +    // Node's libuv requires all arguments being on contiguous memory.
 +    cacheEnvPointer = env;
 +    const char* path_path = env->GetStringUTFChars(nodePath, 0);
 +    setenv("NODE_PATH", path_path, 1);
++
++    // Build the per-launch verdict file path (<filesDir>/result-<token>.txt) and
++    // record the launching pid, before registering atexit (which runs after the
++    // JNI frame is gone, so it can't touch JNIEnv).
++    const char* tok = env->GetStringUTFChars(runToken, 0);
++    g_launch_pid = getpid();
++    snprintf(g_result_file, sizeof(g_result_file), "%s/result-%s.txt", path_path, tok);
++
++    // Match a desktop `tools/test.py` run, which starts node with the working
++    // directory at the tree root. Without this the app inherits cwd=/ and every
++    // cwd-relative path in the suite resolves against the filesystem root:
++    // test-fs-cp-async-file-url looks for /test/fixtures/..., --env-file misses
++    // its fixture, and common.PIPE -- which is deliberately built relative to
++    // cwd so a unix socket path stays short -- expands to the full container
++    // path instead, blowing Darwin's 104-byte sun_path cap on iOS.
++    if (chdir(path_path) != 0) {
++        __android_log_write(ANDROID_LOG_ERROR, TAG,
++                            "could not chdir to the test tree root; cwd-relative tests will fail");
++    }
++
++    // Native-addon gate: point NODE_MOBILE_ADDON at the .so the harness pushed
++    // into the app's files dir (test-napi-addon.js dlopens it). Harmless absent.
++    char addon_path[1024];
++    snprintf(addon_path, sizeof(addon_path), "%s/crcnative.node", path_path);
++    setenv("NODE_MOBILE_ADDON", addon_path, 1);
++
++    // Drop the exit-verdict hook next to the verdict file and preload it. Doing
++    // this natively (rather than shipping it in the bundled test tree) keeps the
++    // upstream-owned test/ directory untouched and the hook next to the code
++    // that reads what it writes.
++    if (tok && tok[0]) {
++        char hook_path[1024];
++        snprintf(hook_path, sizeof(hook_path), "%s/exit-verdict-hook.js", path_path);
++        FILE* hf = fopen(hook_path, "w");
++        if (hf) {
++            fputs(kExitVerdictHookJS, hf);
++            fclose(hf);
++            char node_options[1100];
++            snprintf(node_options, sizeof(node_options), "--require=%s", hook_path);
++            setenv("NODEJS_MOBILE_TEST_VERDICT_FILE", g_result_file, 1);
++            setenv("NODE_OPTIONS", node_options, 1);
++        } else {
++            __android_log_write(ANDROID_LOG_ERROR, TAG,
++                                "could not write exit-verdict-hook.js; process.exit() tests will mis-score");
++        }
++    }
++
++    env->ReleaseStringUTFChars(runToken, tok);
 +    env->ReleaseStringUTFChars(nodePath, path_path);
 +
 +    // argc to pass to Node.
@@ -7679,12 +8185,10 @@ index 0000000000..627b58cf54
 +
 +    result = startNode(argc, argv);
 +
-+    // Use node's return code as a PASS(==0) or a FAIL(!=0).
-+    if (result==0) {
-+        fprintf(stdout,"RESULT:PASS\n");
-+    } else {
-+        fprintf(stdout,"RESULT:FAIL\n");
-+    }
++    // startNode returns the real exit code only when the event loop drains
++    // normally. An explicit process.exit() leaves via libc exit() and never
++    // reaches here -> the preloaded JS hook wrote the verdict instead.
++    write_result(result == 0 ? "PASS\n" : "FAIL\n");
 +
 +    return jint(result);
 +}
@@ -7722,15 +8226,14 @@ index 0000000000..627b58cf54
 +}
 +
 +int start_redirecting_stdout_stderr() {
-+    // Set stdout as line buffered.
-+    // Avoids additional line breaks caused by adb logcat splitting the output.
-+    setvbuf(stdout, 0, _IOLBF, 0);
++    // Unbuffered (not line-buffered): a line-buffered libc stream can strand a
++    // partial final line (e.g. the RESULT marker) in its buffer on teardown.
++    // Unbuffered writes go straight to the pipe.
++    setvbuf(stdout, 0, _IONBF, 0);
 +    pipe(pipe_stdout);
 +    dup2(pipe_stdout[1], STDOUT_FILENO);
 +
-+    // Set stderr as line buffered.
-+    // Avoids additional line breaks caused by adb logcat splitting the output.
-+    setvbuf(stderr, 0, _IOLBF, 0);
++    setvbuf(stderr, 0, _IONBF, 0);
 +    pipe(pipe_stderr);
 +    dup2(pipe_stderr[1], STDERR_FILENO);
 +
@@ -7747,12 +8250,12 @@ index 0000000000..627b58cf54
 +    return 0;
 +}
 \ No newline at end of file
-diff --git a/b/tools/mobile-test/android/testnode/app/src/main/java/com/janeasystems/test/testnode/MainActivity.java b/b/tools/mobile-test/android/testnode/app/src/main/java/com/janeasystems/test/testnode/MainActivity.java
+diff --git a/b/tools/mobile-test/android/testnode/app/src/main/java/nodejsmobile/test/testnode/MainActivity.java b/b/tools/mobile-test/android/testnode/app/src/main/java/nodejsmobile/test/testnode/MainActivity.java
 new file mode 100644
-index 0000000000..1bf63e7811
+index 0000000000..e63ed3fd0e
 --- /dev/null
-+++ b/b/tools/mobile-test/android/testnode/app/src/main/java/com/janeasystems/test/testnode/MainActivity.java
-@@ -0,0 +1,156 @@
++++ b/b/tools/mobile-test/android/testnode/app/src/main/java/nodejsmobile/test/testnode/MainActivity.java
+@@ -0,0 +1,180 @@
 +package nodejsmobile.test.testnode;
 +
 +import android.app.Activity;
@@ -7797,28 +8300,34 @@ index 0000000000..1bf63e7811
 +            return;
 +        }
 +        String nodeSubstituteDir=getIntent().getStringExtra("substitutedir");
++        // Per-launch token (see native-lib.cpp): passed out-of-band as its own
++        // extra so it never leaks into the test's process.argv. Names the verdict
++        // file the native code / proxy use.
++        final String runToken = getIntent().getStringExtra("runtoken");
 +
 +        if (nodeArgs.startsWith("-p")) {
-+            RunNode("node " + nodeArgs);
++            RunNode("node " + nodeArgs, runToken);
 +        } else {
 +            final String testFolderPath = this.getBaseContext().getFilesDir().getAbsolutePath() + "/test/";
-+            final String mainjsPath = testFolderPath + "main-test.js";
 +            String[] parts = nodeArgs.split(" ");
 +            String newArgs = "";
-+            // Node input flags go before main-test.js
++            // Substring replacement (not a startsWith prefix check) so a path
++            // embedded inside a flag is also rewritten to the on-device test dir,
++            // e.g. --test-reporter=./test/common/test-error-reporter.js. Mirrors
++            // the iOS main.m rewriter; the prefix check missed flag-embedded paths
++            // and broke node:test-style tests with ERR_MODULE_NOT_FOUND.
 +            for (int i = 0; i < ( parts.length ); i++) {
-+                if (nodeSubstituteDir == null) {
-+                    newArgs += parts[i] + " ";
-+                } else if(parts[i].startsWith("./test/")) {
-+                    newArgs += parts[i].replace("./test/",testFolderPath) + " ";
-+                } else {
-+                    //if there is a dir to substitute in the node arguments, do it.
-+                    newArgs += parts[i].replace(nodeSubstituteDir,testFolderPath) + " ";
++                String a = parts[i];
++                if (nodeSubstituteDir != null) {
++                    a = a.replace(nodeSubstituteDir, testFolderPath);
 +                }
++                a = a.replace("./test/", testFolderPath);
++                newArgs += a + " ";
 +            }
-+            // Last arg is the test filename
-+            newArgs = "node -r " + mainjsPath + " " + newArgs;
-+            RunNode(newArgs);
++            // Run node directly on the test file; the verdict comes from the
++            // native exit-code -> sandbox result file, no -r marker shim needed.
++            newArgs = "node " + newArgs;
++            RunNode(newArgs, runToken);
 +        }
 +    }
 +
@@ -7826,9 +8335,9 @@ index 0000000000..1bf63e7811
 +     * A native method that is implemented by the 'native-lib' native library,
 +     * which is packaged with this application.
 +     */
-+    public native Integer startNodeWithArguments(String[] arguments, String nodePath, boolean redirectOutputToLogcat);
++    public native Integer startNodeWithArguments(String[] arguments, String nodePath, boolean redirectOutputToLogcat, String runToken);
 +
-+    private void RunNode(String args) {
++    private void RunNode(String args, final String runToken) {
 +        Log.v(TAG, "Args: " + args);
 +
 +        final String testFolderPath = this.getBaseContext().getFilesDir().getAbsolutePath();
@@ -7840,15 +8349,33 @@ index 0000000000..1bf63e7811
 +                startNodeWithArguments(
 +                        parts,
 +                        testFolderPath,
-+                        true);
++                        true,
++                        runToken);
 +            }
 +        });
 +        mainNodeThread.setUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
-+            //If the node thread throws some exception, let's say the test fails.
++            //If the node thread throws a Java exception, record FAIL in the
++            //verdict file the proxy reads (mirrors the native atexit fallback).
++            //Write only if no verdict exists yet: the native post-run write
++            //(PASS/FAIL) runs inside the JNI call and completes before any
++            //exception could surface on this thread, so honour it rather than
++            //clobber it.
 +            public void uncaughtException(Thread t, Throwable e) {
-+                Log.i(TAG, "RESULT:FAIL");
++                File rf = new File(testFolderPath + "/result-" + runToken + ".txt");
++                if (rf.exists()) return;
++                try (FileWriter w = new FileWriter(rf)) {
++                    w.write("FAIL\n");
++                } catch (IOException ignored) {}
 +            }
 +        });
++        // The proxy may retry a failed launch only if this per-token marker
++        // is absent after force-stop. Persist it before any Node code can run,
++        // so a JS failure, native crash or hang is never retried as transport.
++        try {
++            new File(testFolderPath + "/started-" + runToken + ".txt").createNewFile();
++        } catch (IOException e) {
++            throw new IllegalStateException("Cannot acknowledge Node test startup", e);
++        }
 +        mainNodeThread.start();
 +    }
 +
@@ -7911,29 +8438,23 @@ index 0000000000..1bf63e7811
 +}
 diff --git a/b/tools/mobile-test/android/testnode/app/src/main/res/layout/activity_main.xml b/b/tools/mobile-test/android/testnode/app/src/main/res/layout/activity_main.xml
 new file mode 100644
-index 0000000000..4b67465b53
+index 0000000000..2b1bb68eb1
 --- /dev/null
 +++ b/b/tools/mobile-test/android/testnode/app/src/main/res/layout/activity_main.xml
-@@ -0,0 +1,19 @@
+@@ -0,0 +1,13 @@
 +<?xml version="1.0" encoding="utf-8"?>
-+<android.support.constraint.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
-+    xmlns:app="http://schemas.android.com/apk/res-auto"
-+    xmlns:tools="http://schemas.android.com/tools"
++<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
 +    android:layout_width="match_parent"
-+    android:layout_height="match_parent"
-+    tools:context="nodejsmobile.test.testnode.MainActivity">
++    android:layout_height="match_parent">
 +
 +    <TextView
 +        android:id="@+id/sample_text"
 +        android:layout_width="wrap_content"
 +        android:layout_height="wrap_content"
-+        android:text="TestNode"
-+        app:layout_constraintBottom_toBottomOf="parent"
-+        app:layout_constraintLeft_toLeftOf="parent"
-+        app:layout_constraintRight_toRightOf="parent"
-+        app:layout_constraintTop_toTopOf="parent" />
++        android:layout_gravity="center"
++        android:text="TestNode" />
 +
-+</android.support.constraint.ConstraintLayout>
++</FrameLayout>
 diff --git a/b/tools/mobile-test/android/testnode/app/src/main/res/values/colors.xml b/b/tools/mobile-test/android/testnode/app/src/main/res/values/colors.xml
 new file mode 100644
 index 0000000000..3ab3e9cbce
@@ -7971,38 +8492,18 @@ index 0000000000..9785e0c97c
 +</resources>
 diff --git a/b/tools/mobile-test/android/testnode/build.gradle b/b/tools/mobile-test/android/testnode/build.gradle
 new file mode 100644
-index 0000000000..d0ddbb377b
+index 0000000000..253e4ae072
 --- /dev/null
 +++ b/b/tools/mobile-test/android/testnode/build.gradle
-@@ -0,0 +1,25 @@
-+// Top-level build file where you can add configuration options common to all sub-projects/modules.
-+
-+buildscript {
-+    repositories {
-+        jcenter()
-+        google()
-+    }
-+    dependencies {
-+        classpath 'com.android.tools.build:gradle:4.2.0'
-+
-+        // NOTE: Do not place your application dependencies here; they belong
-+        // in the individual module build.gradle files
-+    }
-+}
-+
-+allprojects {
-+    repositories {
-+        jcenter()
-+        google()
-+    }
-+}
-+
-+task clean(type: Delete) {
-+    delete rootProject.buildDir
+@@ -0,0 +1,5 @@
++// Top-level build file for the Android test harness
++// (docs/TESTING.md on the recipe branch).
++plugins {
++    id 'com.android.application' version '8.5.2' apply false
 +}
 diff --git a/b/tools/mobile-test/android/testnode/gradle/wrapper/gradle-wrapper.properties b/b/tools/mobile-test/android/testnode/gradle/wrapper/gradle-wrapper.properties
 new file mode 100644
-index 0000000000..ba220a488b
+index 0000000000..57d99a5be9
 --- /dev/null
 +++ b/b/tools/mobile-test/android/testnode/gradle/wrapper/gradle-wrapper.properties
 @@ -0,0 +1,6 @@
@@ -8011,13 +8512,13 @@ index 0000000000..ba220a488b
 +distributionPath=wrapper/dists
 +zipStoreBase=GRADLE_USER_HOME
 +zipStorePath=wrapper/dists
-+distributionUrl=https\://services.gradle.org/distributions/gradle-6.7.1-all.zip
++distributionUrl=https\://services.gradle.org/distributions/gradle-8.7-bin.zip
 diff --git a/b/tools/mobile-test/android/testnode/gradle.properties b/b/tools/mobile-test/android/testnode/gradle.properties
 new file mode 100644
-index 0000000000..aac7c9b461
+index 0000000000..4041193dc4
 --- /dev/null
 +++ b/b/tools/mobile-test/android/testnode/gradle.properties
-@@ -0,0 +1,17 @@
+@@ -0,0 +1,21 @@
 +# Project-wide Gradle settings.
 +
 +# IDE (e.g. Android Studio) users:
@@ -8035,6 +8536,10 @@ index 0000000000..aac7c9b461
 +# This option should only be used with decoupled projects. More details, visit
 +# http://www.gradle.org/docs/current/userguide/multi_project_builds.html#sec:decoupled_projects
 +# org.gradle.parallel=true
++
++# AndroidX (required by the androidTest instrumentation deps for the
++# BrowserStack device smoke; the app itself has no library dependencies).
++android.useAndroidX=true
 diff --git a/b/tools/mobile-test/android/testnode/gradlew b/b/tools/mobile-test/android/testnode/gradlew
 new file mode 100644
 index 0000000000..9d82f78915
@@ -8299,10 +8804,26 @@ index 0000000000..8a0b282aa6
 +:omega
 diff --git a/b/tools/mobile-test/android/testnode/settings.gradle b/b/tools/mobile-test/android/testnode/settings.gradle
 new file mode 100644
-index 0000000000..e7b4def49c
+index 0000000000..1437c20934
 --- /dev/null
 +++ b/b/tools/mobile-test/android/testnode/settings.gradle
-@@ -0,0 +1 @@
+@@ -0,0 +1,17 @@
++pluginManagement {
++    repositories {
++        google()
++        mavenCentral()
++        gradlePluginPortal()
++    }
++}
++dependencyResolutionManagement {
++    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
++    repositories {
++        google()
++        mavenCentral()
++    }
++}
++
++rootProject.name = "testnode"
 +include ':app'
 diff --git a/b/tools/mobile-test/ios/node-ios-proxy.sh b/b/tools/mobile-test/ios/node-ios-proxy.sh
 new file mode 100644

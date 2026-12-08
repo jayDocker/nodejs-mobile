@@ -1,4 +1,5 @@
 .github/workflows/build-mobile.yml
+.github/workflows/smoke-android.yml
 .npmrc
 README.md
 android_configure.py
@@ -131,10 +132,12 @@ tools/mobile-test/android/testnode/app/.gitignore
 tools/mobile-test/android/testnode/app/CMakeLists.txt
 tools/mobile-test/android/testnode/app/build.gradle
 tools/mobile-test/android/testnode/app/proguard-rules.pro
+tools/mobile-test/android/testnode/app/src/androidTest/assets/smoke.js
+tools/mobile-test/android/testnode/app/src/androidTest/java/nodejsmobile/test/testnode/NodeSmokeTest.java
 tools/mobile-test/android/testnode/app/src/main/AndroidManifest.xml
 tools/mobile-test/android/testnode/app/src/main/assets/main-test.js
 tools/mobile-test/android/testnode/app/src/main/cpp/native-lib.cpp
-tools/mobile-test/android/testnode/app/src/main/java/com/janeasystems/test/testnode/MainActivity.java
+tools/mobile-test/android/testnode/app/src/main/java/nodejsmobile/test/testnode/MainActivity.java
 tools/mobile-test/android/testnode/app/src/main/res/layout/activity_main.xml
 tools/mobile-test/android/testnode/app/src/main/res/mipmap-hdpi/ic_launcher.png
 tools/mobile-test/android/testnode/app/src/main/res/mipmap-hdpi/ic_launcher_round.png

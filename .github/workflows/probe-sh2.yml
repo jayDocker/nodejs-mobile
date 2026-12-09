@@ -1,0 +1,15 @@
+name: Probe SH 2
+on:
+  push:
+    branches: [ios]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  hello:
+    runs-on: [self-hosted, ios-builder]
+    timeout-minutes: 180
+    env:
+      TARGET_ARCH: x64-simulator
+    steps:
+      - run: echo "$TARGET_ARCH $(uname -m)"

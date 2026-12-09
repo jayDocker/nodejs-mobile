@@ -14,10 +14,10 @@ permissions:
 
 jobs:
   build-ios-simulator:
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
+    runs-on: macos-latest
+    timeout-minutes: 120
     env:
-      TARGET_ARCH: x64-simulator
+      TARGET_ARCH: arm64-simulator
     steps:
       - name: Free Disk Space
         run: |

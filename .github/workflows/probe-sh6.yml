@@ -1,4 +1,4 @@
-name: Probe SH 4
+name: Probe SH 6
 on:
   push:
     branches: [ios]
@@ -9,5 +9,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: '0'
-      - run: echo checked-out
+          fetch-depth: 0
+      - run: echo ok

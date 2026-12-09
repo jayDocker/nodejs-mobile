@@ -18,6 +18,11 @@ jobs:
     env:
       TARGET_ARCH: x64-simulator
     steps:
+      - name: Force HTTP/1.1 for git (corporate TLS middlebox breaks h2)
+        run: |
+          git config --global http.version HTTP/1.1
+          git config --global http.postBuffer 524288000
+
       - uses: actions/checkout@v4
         with:
           fetch-depth: '1'

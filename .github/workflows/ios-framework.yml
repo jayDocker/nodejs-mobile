@@ -22,6 +22,7 @@ jobs:
     timeout-minutes: 240
     env:
       TARGET_ARCH: x64-simulator
+      PATH: /Users/dake_j/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
     steps:
       - name: Verify pre-staged source
         run: |
@@ -32,7 +33,6 @@ jobs:
 
       - name: Toolchain check
         run: |
-          echo "$HOME/bin" >> "$GITHUB_PATH"
           xcodebuild -version
           xcode-select -p
           python3.12 --version || { echo "::error::python3.12 missing"; exit 1; }

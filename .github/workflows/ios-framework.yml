@@ -1,7 +1,8 @@
 name: iOS Framework
 
-# iOS iteration lane. Runs on the self-hosted Mac mini (Intel, labels:
-# self-hosted + ios-builder) so macOS hosted-runner capacity is irrelevant.
+# iOS validation lane on the self-hosted Mac mini (labels: self-hosted +
+# ios-builder). The source tree is pre-staged at SRC_DIR over the reverse
+# tunnel because this host's HTTPS path to GitHub resets on pack transfers.
 
 on:
   push:
@@ -11,43 +12,35 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    working-directory: /Users/dake_j/nm-src
+
 jobs:
   build-ios-simulator:
     runs-on: [self-hosted, ios-builder]
-    timeout-minutes: 180
+    timeout-minutes: 240
     env:
       TARGET_ARCH: x64-simulator
     steps:
-      - name: Force HTTP/1.1 for git (corporate TLS middlebox breaks h2)
+      - name: Verify pre-staged source
         run: |
-          git config --global http.version HTTP/1.1
-          git config --global http.postBuffer 524288000
-
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: '1'
+          test -f configure.py && test -f src/node_version.h || {
+            echo "::error::pre-staged source tree missing at $PWD"; exit 1; }
+          grep -m1 'NODE_MAJOR_VERSION' src/node_version.h
+          grep -m1 'NODE_MINOR_VERSION' src/node_version.h
 
       - name: Toolchain check
         run: |
-          echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
-          echo "/usr/local/bin" >> "$GITHUB_PATH"
-          xcodebuild -version || true
-          xcode-select -p || true
-          command -v python3.12 || echo "MISSING python3.12"
-          command -v brew || echo "MISSING brew"
-          sw_vers
-
-      - name: Run sccache-cache
-        uses: mozilla-actions/sccache-action@v0.0.6
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+          xcodebuild -version
+          xcode-select -p
+          python3.12 --version || { echo "::error::python3.12 missing"; exit 1; }
+          df -h . | tail -1
 
       - name: Build
         run: |
-          python3.12 -m venv .
-          source bin/activate
+          python3.12 -m venv .venv
+          source .venv/bin/activate
           python3.12 -m pip install setuptools
-          ./tools/ios_framework_prepare.sh $TARGET_ARCH
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: node-ios-${{ env.TARGET_ARCH }}
-          path: out_ios_${{ env.TARGET_ARCH }}
+          ./tools/ios_framework_prepare.sh "$TARGET_ARCH"

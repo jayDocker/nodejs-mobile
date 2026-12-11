@@ -421,6 +421,8 @@
 					"-v",
 					"-lstdc++",
 					"-lnode_base",
+					"-lmerve",
+					"-lncrypto_engine",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.janeasystems.NodeMobile;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -460,6 +462,8 @@
 					"-v",
 					"-lstdc++",
 					"-lnode_base",
+					"-lmerve",
+					"-lncrypto_engine",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.janeasystems.NodeMobile;
 				PRODUCT_NAME = "$(TARGET_NAME)";

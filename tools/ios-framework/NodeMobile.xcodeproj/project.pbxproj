@@ -420,6 +420,7 @@
 					"-all_load",
 					"-v",
 					"-lstdc++",
+					"-lnode_base",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.janeasystems.NodeMobile;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -458,6 +459,7 @@
 					"-all_load",
 					"-v",
 					"-lstdc++",
+					"-lnode_base",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.janeasystems.NodeMobile;
 				PRODUCT_NAME = "$(TARGET_NAME)";

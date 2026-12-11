@@ -38,9 +38,14 @@ jobs:
           python3.12 --version || { echo "::error::python3.12 missing"; exit 1; }
           df -h . | tail -1
 
+      - name: Clean previous output
+        run: rm -rf out out_os out_ios_* .venv
+
       - name: Build
+        shell: bash
         run: |
+          set -o pipefail
           python3.12 -m venv .venv
           source .venv/bin/activate
           python3.12 -m pip install setuptools
-          ./tools/ios_framework_prepare.sh "$TARGET_ARCH"
+          ./tools/ios_framework_prepare.sh "$TARGET_ARCH" 2>&1 | tee /Users/dake_j/nm-build.log

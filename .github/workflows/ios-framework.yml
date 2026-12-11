@@ -8,6 +8,10 @@ on:
   push:
     branches: [ios]
   workflow_dispatch:
+    inputs:
+      target_arch:
+        description: arm64 | arm64-simulator | x64-simulator
+        default: x64-simulator
 
 permissions:
   contents: read
@@ -21,7 +25,7 @@ jobs:
     runs-on: [self-hosted, ios-builder]
     timeout-minutes: 240
     env:
-      TARGET_ARCH: x64-simulator
+      TARGET_ARCH: ${{ inputs.target_arch || 'x64-simulator' }}
       PATH: /Users/dake_j/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
     steps:
       - name: Verify pre-staged source

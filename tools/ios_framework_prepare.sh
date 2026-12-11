@@ -76,7 +76,7 @@ build_for_arm64_device() {
   # Move compilation outputs
   mkdir -p $TARGET_LIBRARY_PATH/arm64-device
   for output_file in "${outputs_arm64[@]}"; do
-    cp $LIBRARY_PATH/$output_file $TARGET_LIBRARY_PATH/arm64-device/
+    ln -f $LIBRARY_PATH/$output_file $TARGET_LIBRARY_PATH/arm64-device/ 2>/dev/null || cp $LIBRARY_PATH/$output_file $TARGET_LIBRARY_PATH/arm64-device/
   done
 }
 
@@ -100,7 +100,7 @@ build_for_arm64_simulator() {
   # Move compilation outputs
   mkdir -p $TARGET_LIBRARY_PATH/arm64-simulator
   for output_file in "${outputs_arm64[@]}"; do
-      cp $LIBRARY_PATH/$output_file $TARGET_LIBRARY_PATH/arm64-simulator/
+      ln -f $LIBRARY_PATH/$output_file $TARGET_LIBRARY_PATH/arm64-simulator/ 2>/dev/null || cp $LIBRARY_PATH/$output_file $TARGET_LIBRARY_PATH/arm64-simulator/
   done
 }
 
@@ -123,7 +123,7 @@ build_for_x64_simulator() {
   # Move compilation outputs
   mkdir -p $TARGET_LIBRARY_PATH/x64-simulator
   for output_file in "${outputs_x64[@]}"; do
-    cp $LIBRARY_PATH/$output_file $TARGET_LIBRARY_PATH/x64-simulator/
+    ln -f $LIBRARY_PATH/$output_file $TARGET_LIBRARY_PATH/x64-simulator/ 2>/dev/null || cp $LIBRARY_PATH/$output_file $TARGET_LIBRARY_PATH/x64-simulator/
   done
 }
 

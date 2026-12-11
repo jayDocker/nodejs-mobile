@@ -39,7 +39,7 @@ jobs:
           df -h . | tail -1
 
       - name: Clean previous output
-        run: rm -rf out out_os out_ios_* .venv
+        run: rm -rf out out_os out_ios_* .venv tools/ios-framework/bin
 
       - name: Build
         shell: bash

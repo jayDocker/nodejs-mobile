@@ -48,10 +48,10 @@ deleted	-	-	doc/api/corepack.json
 deleted	-	-	doc/api/index.json
 file	644	9783648da686530fbec357fc5a98326cf7c043e5eb1841f713d5bdf5c7e0ab55	doc/api/os.md
 file	644	2f53ca8c7df7a2289a16a59c9ea71aabcc75971022d70d84fff91bbb2f33ddb9	doc_mobile/BUILDING.md
-file	644	128681572ad8fb93b21c6b5e2939dbc5faf90379df0c09ea6678baf09c20c7a6	doc_mobile/CHANGELOG.md
+file	644	810b0afe2b545bdb513db372b60073b84b08e89349511dbc75825bcc10e12d08	doc_mobile/CHANGELOG.md
 file	644	7228c17925f49abb3467894eb13efee5302462536c5f89fc4310249a00a22be5	doc_mobile/CONTRIBUTING.md
 file	644	7f37d634816b759187143a644818bcec03d7c6ce47aff241a8914cb5d5771edf	doc_mobile/FAQ.md
-file	644	7d021fbb880527ac6af97724c01dace4ef31e496ed319eafb8fa6826aea50b52	doc_mobile/PATCHES.md
+file	644	fa887cd07ab1f8aa3cd6dfc2588211a13772124902135226e6bd17d54d739c52	doc_mobile/PATCHES.md
 file	644	17acfef160e1ab80cb2c1b6aae31d7e1680b8e52895bab94d8baca2f71e30135	doc_mobile/RELEASING.md
 file	644	4d822c117d9616496305317ce558ee120e43c844c11c429d9bf1050e60cbc9d7	doc_mobile/TESTING.md
 deleted	-	-	lib/internal/README.md

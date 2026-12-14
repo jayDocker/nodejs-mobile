@@ -2435,10 +2435,10 @@ index 0000000..85538bb
 +  - The universal framework, that runs on iOS devices and simulators: `out_ios/Release-universal/NodeMobile.framework`
 diff --git a/b/doc_mobile/CHANGELOG.md b/b/doc_mobile/CHANGELOG.md
 new file mode 100644
-index 0000000..3554214
+index 0000000..17fd71b
 --- /dev/null
 +++ b/b/doc_mobile/CHANGELOG.md
-@@ -0,0 +1,521 @@
+@@ -0,0 +1,529 @@
 +# Node.js for Mobile Apps core library ChangeLog
 +
 +<table>
@@ -2483,6 +2483,14 @@ index 0000000..3554214
 +
 +* Updates the node engine version to 24.23.0
 +* Android builds use 16KB page size ([#154](https://github.com/nodejs-mobile/nodejs-mobile/pull/154))
++* Fixes the iOS framework build on Node 24: host tools build for x86_64,
++  the split static libs (`libnode_base`, `libmerve`, `libncrypto_engine`) are
++  linked into the framework. Validated end to end on arm64 device, arm64 and
++  x64 simulator slices, and the combined `NodeMobile.xcframework`.
++* Fixes worker env-var cloning on Android, where bionic strips variables that
++  enumerate but cannot be resolved (e.g. `LD_PRELOAD`).
++* Adds an Android emulator instrumentation smoke job and a reproducible
++  build recipe (see the `recipe` branch).
 +
 +
 +<a id="24.5.0+16kb-fix"></a>
@@ -3086,10 +3094,10 @@ index 0000000..a5d2da9
 +
 diff --git a/b/doc_mobile/PATCHES.md b/b/doc_mobile/PATCHES.md
 new file mode 100644
-index 0000000..f62ffe5
+index 0000000..5110363
 --- /dev/null
 +++ b/b/doc_mobile/PATCHES.md
-@@ -0,0 +1,206 @@
+@@ -0,0 +1,208 @@
 +# nodejs-mobile patch inventory
 +
 +This repository is Node.js for Mobile Apps built on the upstream Node.js tree.
@@ -3111,7 +3119,7 @@ index 0000000..f62ffe5
 +
 +| File | Change |
 +| --- | --- |
-+| `common.gypi` | Add `ios` platform branches (deployment target 14.0, host tools use the macOS SDK), fix `-m32`/`-m64` conditions for cross builds (nodejs/node#57748). |
++| `common.gypi` | Add `ios` platform branches (deployment target 14.0, host tools use the macOS SDK), default host `ARCHS` to `x86_64` (xcode_emulation otherwise picks i386), fix `-m32`/`-m64` conditions for cross builds (nodejs/node#57748). |
 +| `node.gyp` | iOS static-library snapshot stub handling, skip `cctest` for Android shared builds, add `ios` to js2c / large-code-pages OS lists. |
 +| `node.gypi` | Link `CoreFoundation`/`Security` on iOS, restrict `openssl-cli` to non-mobile targets, define `NODE_MOBILE` for Android/iOS. |
 +| `configure.py` | Add `--ios-simulator`, map `--dest-os=ios` to GYP `OS=ios`. |
@@ -3174,11 +3182,13 @@ index 0000000..f62ffe5
 +| `android-patches/` | Build-time patches (see constraints below). |
 +| `tools/android_build.sh` | Builds and copies `libnode.so` per ABI. |
 +| `tools/copy_libnode_headers.sh` | Stages headers for the mobile SDK layout. |
-+| `tools/ios_framework_prepare.sh` | Builds and packages `NodeMobile.xcframework`. |
-+| `tools/ios-framework/` | Xcode project and Objective-C++ wrapper for iOS. |
++| `tools/ios_framework_prepare.sh` | Builds and packages `NodeMobile.xcframework`; stages the split static libs (`libnode_base`, `libmerve`, `libncrypto_engine`) via hardlinks. |
++| `tools/fix_host_arch.py` | Rewrites generated nested `*.host.mk` so host tools build for `x86_64` instead of gyp's i386 default. |
++| `tools/ios-framework/` | Xcode project and Objective-C++ wrapper for iOS (links the split static libs). |
 +| `tools/mobile-test/` | Android/iOS device test bundles and helper scripts. |
 +| `doc_mobile/` | Mobile-specific documentation, changelog, releasing notes. |
-+| `.github/workflows/build-mobile.yml` | Android (3 ABIs) and iOS CI builds. |
++| `.github/workflows/build-mobile.yml` | Android (3 ABIs, 16KB pages, emulator smoke) and hosted iOS builds. |
++| `.github/workflows/ios-framework.yml` | Self-hosted iOS lane: builds one slice per dispatch from the tunnel-staged tree. |
 +| `README.md` | Moved to the mobile project description. |
 +
 +## Upgrade procedure

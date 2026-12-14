@@ -1,0 +1,55 @@
+name: iOS Framework
+
+# iOS validation lane on the self-hosted Mac mini (labels: self-hosted +
+# ios-builder). The source tree is pre-staged at SRC_DIR over the reverse
+# tunnel because this host's HTTPS path to GitHub resets on pack transfers.
+
+on:
+  push:
+    branches: [ios]
+  workflow_dispatch:
+    inputs:
+      target_arch:
+        description: arm64 | arm64-simulator | x64-simulator
+        default: x64-simulator
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: /Users/dake_j/nm-src
+
+jobs:
+  build-ios-simulator:
+    runs-on: [self-hosted, ios-builder]
+    timeout-minutes: 240
+    env:
+      TARGET_ARCH: ${{ inputs.target_arch || 'x64-simulator' }}
+      PATH: /Users/dake_j/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+    steps:
+      - name: Verify pre-staged source
+        run: |
+          test -f configure.py && test -f src/node_version.h || {
+            echo "::error::pre-staged source tree missing at $PWD"; exit 1; }
+          grep -m1 'NODE_MAJOR_VERSION' src/node_version.h
+          grep -m1 'NODE_MINOR_VERSION' src/node_version.h
+
+      - name: Toolchain check
+        run: |
+          xcodebuild -version
+          xcode-select -p
+          python3.12 --version || { echo "::error::python3.12 missing"; exit 1; }
+          df -h . | tail -1
+
+      - name: Clean previous output
+        run: rm -rf out out_os out_ios_* .venv tools/ios-framework/bin
+
+      - name: Build
+        shell: bash
+        run: |
+          set -o pipefail
+          python3.12 -m venv .venv
+          source .venv/bin/activate
+          python3.12 -m pip install setuptools
+          ./tools/ios_framework_prepare.sh "$TARGET_ARCH" 2>&1 | tee /Users/dake_j/nm-build.log

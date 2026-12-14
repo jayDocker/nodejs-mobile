@@ -17,45 +17,51 @@ NODELIB_PROJECT_PATH='tools/ios-framework'
 XCODE_PROJECT_PATH='tools/ios-framework/NodeMobile.xcodeproj/project.pbxproj'
 
 declare -a outputs_common=(
-    "libada.a"
-    "libbase64.a"
-    "libbrotli.a"
-    "libcares.a"
-    "libgtest_main.a"
-    "libgtest.a"
-    "libhistogram.a"
-    "libllhttp.a"
-    "libnghttp2.a"
-    "libnghttp3.a"
-    "libngtcp2.a"
-    "libnode.a"
-    "libopenssl.a"
-    "libsimdutf.a"
-    "libuv.a"
-    "libuvwasi.a"
-    "libv8_base_without_compiler.a"
-    "libv8_compiler.a"
-    "libv8_initializers.a"
-    "libv8_libbase.a"
-    "libv8_libplatform.a"
-    "libv8_snapshot.a"
-    "libv8_zlib.a"
-    "libzlib.a"
+  "libabseil.a"
+  "libada.a"
+  "libbrotli.a"
+  "libcares.a"
+  "libgtest.a"
+  "libgtest_main.a"
+  "libhistogram.a"
+  "libcrdtp.a"
+  "libllhttp.a"
+  "libnbytes.a"
+  "libncrypto.a"
+  "libncrypto_engine.a"
+  "libnghttp2.a"
+  "libmerve.a"
+  "libnode.a"
+  "libnode_base.a"
+  "libopenssl.a"
+  "libsimdjson.a"
+  "libsimdutf.a"
+  "libsqlite.a"
+  "libuv.a"
+  "libuvwasi.a"
+  "libv8_base_without_compiler.a"
+  "libv8_compiler.a"
+  "libv8_initializers.a"
+  "libv8_initializers_slow.a"
+  "libv8_libbase.a"
+  "libv8_libplatform.a"
+  "libv8_snapshot.a"
+  "libv8_zlib.a"
+  "libhighway.a"
+  "libzlib.a"
+  "libzstd.a"
 )
-declare -a outputs_x64_only=(
-    "libbase64_avx.a"
-    "libbase64_avx2.a"
-    "libbase64_sse41.a"
-    "libbase64_sse42.a"
-    "libbase64_ssse3.a"
-)
+declare -a outputs_x64_only=()
 declare -a outputs_arm64_only=(
-    "libbase64_neon64.a"
-    "libzlib_inflate_chunk_simd.a"
+  "libzlib_data_chunk_simd.a"
 )
 
 declare -a outputs_x64=("${outputs_common[@]}" "${outputs_x64_only[@]}")
 declare -a outputs_arm64=("${outputs_common[@]}" "${outputs_arm64_only[@]}")
+
+fix_host_arch() {
+  python3.12 tools/fix_host_arch.py out
+}
 
 build_for_arm64_device() {
   make clean
@@ -71,12 +77,13 @@ build_for_arm64_device() {
     --v8-options=--jitless \
     --without-node-code-cache \
     --without-node-snapshot
+  fix_host_arch
   make -j$(getconf _NPROCESSORS_ONLN)
 
   # Move compilation outputs
   mkdir -p $TARGET_LIBRARY_PATH/arm64-device
   for output_file in "${outputs_arm64[@]}"; do
-    cp $LIBRARY_PATH/$output_file $TARGET_LIBRARY_PATH/arm64-device/
+    ln -f $LIBRARY_PATH/$output_file $TARGET_LIBRARY_PATH/arm64-device/ 2>/dev/null || cp $LIBRARY_PATH/$output_file $TARGET_LIBRARY_PATH/arm64-device/
   done
 }
 
@@ -95,12 +102,13 @@ build_for_arm64_simulator() {
     --without-node-code-cache \
     --without-node-snapshot \
     --ios-simulator
+  fix_host_arch
   make -j$(getconf _NPROCESSORS_ONLN)
 
   # Move compilation outputs
   mkdir -p $TARGET_LIBRARY_PATH/arm64-simulator
   for output_file in "${outputs_arm64[@]}"; do
-      cp $LIBRARY_PATH/$output_file $TARGET_LIBRARY_PATH/arm64-simulator/
+      ln -f $LIBRARY_PATH/$output_file $TARGET_LIBRARY_PATH/arm64-simulator/ 2>/dev/null || cp $LIBRARY_PATH/$output_file $TARGET_LIBRARY_PATH/arm64-simulator/
   done
 }
 
@@ -108,7 +116,7 @@ build_for_x64_simulator() {
   make clean
   GYP_DEFINES="target_arch=x64 host_os=mac target_os=ios"
   export GYP_DEFINES
-  arch -x86_64 ./configure \
+  ./configure \
     --dest-os=ios \
     --dest-cpu=x64 \
     --with-intl=none \
@@ -118,12 +126,13 @@ build_for_x64_simulator() {
     --v8-options=--jitless \
     --without-node-code-cache \
     --without-node-snapshot
+  fix_host_arch
   arch -x86_64 make -j$(getconf _NPROCESSORS_ONLN)
 
   # Move compilation outputs
   mkdir -p $TARGET_LIBRARY_PATH/x64-simulator
   for output_file in "${outputs_x64[@]}"; do
-    cp $LIBRARY_PATH/$output_file $TARGET_LIBRARY_PATH/x64-simulator/
+    ln -f $LIBRARY_PATH/$output_file $TARGET_LIBRARY_PATH/x64-simulator/ 2>/dev/null || cp $LIBRARY_PATH/$output_file $TARGET_LIBRARY_PATH/x64-simulator/
   done
 }
 

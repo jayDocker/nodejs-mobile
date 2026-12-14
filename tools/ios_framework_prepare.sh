@@ -59,6 +59,10 @@ declare -a outputs_arm64_only=(
 declare -a outputs_x64=("${outputs_common[@]}" "${outputs_x64_only[@]}")
 declare -a outputs_arm64=("${outputs_common[@]}" "${outputs_arm64_only[@]}")
 
+fix_host_arch() {
+  python3.12 tools/fix_host_arch.py out
+}
+
 build_for_arm64_device() {
   make clean
   GYP_DEFINES="target_arch=arm64 host_os=mac target_os=ios"
@@ -73,6 +77,7 @@ build_for_arm64_device() {
     --v8-options=--jitless \
     --without-node-code-cache \
     --without-node-snapshot
+  fix_host_arch
   make -j$(getconf _NPROCESSORS_ONLN)
 
   # Move compilation outputs
@@ -97,6 +102,7 @@ build_for_arm64_simulator() {
     --without-node-code-cache \
     --without-node-snapshot \
     --ios-simulator
+  fix_host_arch
   make -j$(getconf _NPROCESSORS_ONLN)
 
   # Move compilation outputs
@@ -120,6 +126,7 @@ build_for_x64_simulator() {
     --v8-options=--jitless \
     --without-node-code-cache \
     --without-node-snapshot
+  fix_host_arch
   arch -x86_64 make -j$(getconf _NPROCESSORS_ONLN)
 
   # Move compilation outputs

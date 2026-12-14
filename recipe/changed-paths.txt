@@ -1,4 +1,5 @@
 .github/workflows/build-mobile.yml
+.github/workflows/ios-framework.yml
 .github/workflows/smoke-android.yml
 .npmrc
 README.md
@@ -112,6 +113,7 @@ test/sequential/test-fs-watch.js
 test/sequential/test-gc-http-client-onerror.js
 tools/android_build.sh
 tools/copy_libnode_headers.sh
+tools/fix_host_arch.py
 tools/gyp/pylib/gyp/common.py
 tools/gyp/pylib/gyp/generator/make.py
 tools/gyp/pylib/gyp/generator/ninja.py

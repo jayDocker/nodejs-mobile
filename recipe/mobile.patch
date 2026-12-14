@@ -1,6 +1,6 @@
 diff --git a/b/.github/workflows/build-mobile.yml b/b/.github/workflows/build-mobile.yml
 new file mode 100644
-index 0000000000..b0c64ef8bf
+index 0000000..9849adc
 --- /dev/null
 +++ b/b/.github/workflows/build-mobile.yml
 @@ -0,0 +1,301 @@
@@ -73,8 +73,8 @@ index 0000000000..b0c64ef8bf
 +      fail-fast: false
 +      matrix:
 +        config:
-+          - { os: macos-15, target_arch: arm64, xcode: 16.4 }
-+          - { os: macos-15, target_arch: arm64-simulator, xcode: 16.4 }
++          - { os: macos-latest, target_arch: arm64, xcode: 16.4 }
++          - { os: macos-latest, target_arch: arm64-simulator, xcode: 16.4 }
 +
 +    runs-on: ${{ matrix.config.os }}
 +    env:
@@ -305,9 +305,70 @@ index 0000000000..b0c64ef8bf
 +      - uses: geekyeggo/delete-artifact@v5
 +        with:
 +          name: node-ios-*
+diff --git a/b/.github/workflows/ios-framework.yml b/b/.github/workflows/ios-framework.yml
+new file mode 100644
+index 0000000..3372120
+--- /dev/null
++++ b/b/.github/workflows/ios-framework.yml
+@@ -0,0 +1,55 @@
++name: iOS Framework
++
++# iOS validation lane on the self-hosted Mac mini (labels: self-hosted +
++# ios-builder). The source tree is pre-staged at SRC_DIR over the reverse
++# tunnel because this host's HTTPS path to GitHub resets on pack transfers.
++
++on:
++  push:
++    branches: [ios]
++  workflow_dispatch:
++    inputs:
++      target_arch:
++        description: arm64 | arm64-simulator | x64-simulator
++        default: x64-simulator
++
++permissions:
++  contents: read
++
++defaults:
++  run:
++    working-directory: /Users/dake_j/nm-src
++
++jobs:
++  build-ios-simulator:
++    runs-on: [self-hosted, ios-builder]
++    timeout-minutes: 240
++    env:
++      TARGET_ARCH: ${{ inputs.target_arch || 'x64-simulator' }}
++      PATH: /Users/dake_j/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
++    steps:
++      - name: Verify pre-staged source
++        run: |
++          test -f configure.py && test -f src/node_version.h || {
++            echo "::error::pre-staged source tree missing at $PWD"; exit 1; }
++          grep -m1 'NODE_MAJOR_VERSION' src/node_version.h
++          grep -m1 'NODE_MINOR_VERSION' src/node_version.h
++
++      - name: Toolchain check
++        run: |
++          xcodebuild -version
++          xcode-select -p
++          python3.12 --version || { echo "::error::python3.12 missing"; exit 1; }
++          df -h . | tail -1
++
++      - name: Clean previous output
++        run: rm -rf out out_os out_ios_* .venv tools/ios-framework/bin
++
++      - name: Build
++        shell: bash
++        run: |
++          set -o pipefail
++          python3.12 -m venv .venv
++          source .venv/bin/activate
++          python3.12 -m pip install setuptools
++          ./tools/ios_framework_prepare.sh "$TARGET_ARCH" 2>&1 | tee /Users/dake_j/nm-build.log
 diff --git a/b/.github/workflows/smoke-android.yml b/b/.github/workflows/smoke-android.yml
 new file mode 100644
-index 0000000000..236bafcbfd
+index 0000000..236bafc
 --- /dev/null
 +++ b/b/.github/workflows/smoke-android.yml
 @@ -0,0 +1,117 @@
@@ -429,7 +490,7 @@ index 0000000000..236bafcbfd
 +            tools/mobile-test/android/testnode/app/build/reports/androidTests/**
 +            tools/mobile-test/android/testnode/app/build/outputs/androidTest-results/**
 diff --git a/a/README.md b/b/README.md
-index d14fba943d..d674c5d3e8 100644
+index d14fba9..d674c5d 100644
 --- a/a/README.md
 +++ b/b/README.md
 @@ -1,915 +1,49 @@
@@ -1376,7 +1437,7 @@ index d14fba943d..d674c5d3e8 100644
 -[Working Groups]: https://github.com/nodejs/TSC/blob/HEAD/WORKING_GROUPS.md
 +Please see the [CONTRIBUTING](./doc_mobile/CONTRIBUTING.md) file in the `doc_mobile` folder in this source distribution.
 diff --git a/a/android_configure.py b/b/android_configure.py
-index 5cea0393f4..6615012c4f 100644
+index 5cea039..6615012 100644
 --- a/a/android_configure.py
 +++ b/b/android_configure.py
 @@ -55,7 +55,7 @@ else:
@@ -1408,7 +1469,7 @@ index 5cea0393f4..6615012c4f 100644
 -    os.system("./configure --dest-cpu=" + DEST_CPU + " --dest-os=android --openssl-no-asm --cross-compiling")
 +    os.system("./configure --dest-cpu=" + DEST_CPU + " --dest-os=android --openssl-no-asm --with-intl=none --cross-compiling --shared")
 diff --git a/a/common.gypi b/b/common.gypi
-index b772d9292f..e7c5ad80e9 100644
+index b772d92..a746f15 100644
 --- a/a/common.gypi
 +++ b/b/common.gypi
 @@ -116,7 +116,7 @@
@@ -1472,7 +1533,7 @@ index b772d9292f..e7c5ad80e9 100644
                  'cflags': [ '-m64' ],
                  'ldflags': [ '-m64' ],
                }],
-@@ -803,6 +805,103 @@
+@@ -803,6 +805,104 @@
            }],
          ],
        }],
@@ -1495,6 +1556,7 @@ index b772d9292f..e7c5ad80e9 100644
 +            'xcode_settings': {
 +              'SDKROOT': 'macosx',
 +              'MACOSX_DEPLOYMENT_TARGET': '13.5',   # Use macOS deployment target for host tools
++              'ARCHS': ['x86_64'],                  # default ARCHS is i386 in xcode_emulation
 +              'WARNING_CFLAGS': [
 +                '-Wall',
 +                '-Wendif-labels',
@@ -1577,7 +1639,7 @@ index b772d9292f..e7c5ad80e9 100644
          'ldflags': [
            '-Wl,--export-dynamic',
 diff --git a/a/configure.py b/b/configure.py
-index 99baeebe5d..bf11f1b4f4 100644
+index 99baeeb..bf11f1b 100644
 --- a/a/configure.py
 +++ b/b/configure.py
 @@ -1120,6 +1120,11 @@ parser.add_argument('-C',
@@ -1603,7 +1665,7 @@ index 99baeebe5d..bf11f1b4f4 100644
      o['variables']['OS'] = 'android'
    o['variables']['node_enable_experimentals'] = b(options.enable_all_experimentals)
 diff --git a/a/deps/cares/config/android/ares_config.h b/b/deps/cares/config/android/ares_config.h
-index d09f6af162..b3a649413b 100644
+index d09f6af..b3a6494 100644
 --- a/a/deps/cares/config/android/ares_config.h
 +++ b/b/deps/cares/config/android/ares_config.h
 @@ -20,7 +20,7 @@
@@ -1666,7 +1728,7 @@ index d09f6af162..b3a649413b 100644
 -    
 +
 diff --git a/a/deps/cares/config/darwin/ares_config.h b/b/deps/cares/config/darwin/ares_config.h
-index 6187024a3a..be04431813 100644
+index 6187024..be04431 100644
 --- a/a/deps/cares/config/darwin/ares_config.h
 +++ b/b/deps/cares/config/darwin/ares_config.h
 @@ -5,10 +5,10 @@
@@ -1821,7 +1883,7 @@ index 6187024a3a..be04431813 100644
  /* Define to 1 if all of the C90 standard headers exist (not just the ones
     required in a freestanding environment). This macro is provided for
 diff --git a/a/deps/nghttp2/lib/Makefile.msvc b/b/deps/nghttp2/lib/Makefile.msvc
-index 642a122abe..8f745809cd 100644
+index 642a122..8f74580 100644
 --- a/a/deps/nghttp2/lib/Makefile.msvc
 +++ b/b/deps/nghttp2/lib/Makefile.msvc
 @@ -43,7 +43,7 @@ IMP_D	:= $(OBJ_DIR)/nghttp2d.lib
@@ -1852,7 +1914,7 @@ index 642a122abe..8f745809cd 100644
  	mt -nologo -manifest $@.manifest -outputresource:$@\;2
  	@echo
 diff --git a/a/deps/openssl/openssl_no_asm.gypi b/b/deps/openssl/openssl_no_asm.gypi
-index 8169f605d7..e021093636 100644
+index 8169f60..e021093 100644
 --- a/a/deps/openssl/openssl_no_asm.gypi
 +++ b/b/deps/openssl/openssl_no_asm.gypi
 @@ -13,7 +13,7 @@
@@ -1874,7 +1936,7 @@ index 8169f605d7..e021093636 100644
      }, 'target_arch=="mips64el" and OS=="linux"', {
        'includes': ['config/archs/linux64-mips64/no-asm/openssl.gypi'],
 diff --git a/a/deps/uv/src/unix/fs.c b/b/deps/uv/src/unix/fs.c
-index 90cb40d98d..31569d7632 100644
+index 90cb40d..31569d7 100644
 --- a/a/deps/uv/src/unix/fs.c
 +++ b/b/deps/uv/src/unix/fs.c
 @@ -1046,8 +1046,11 @@ static ssize_t uv__fs_sendfile(uv_fs_t* req) {
@@ -1897,7 +1959,7 @@ index 90cb40d98d..31569d7632 100644
 +}
 \ No newline at end of file
 diff --git a/a/deps/uv/uv.gyp b/b/deps/uv/uv.gyp
-index 760a3cdb00..c465154227 100644
+index 760a3cd..c465154 100644
 --- a/a/deps/uv/uv.gyp
 +++ b/b/deps/uv/uv.gyp
 @@ -3,6 +3,12 @@
@@ -1939,7 +2001,7 @@ index 760a3cdb00..c465154227 100644
            'link_settings': {
              'libraries': [ '-ldl' ],
 diff --git a/a/deps/v8/src/base/platform/platform-posix.cc b/b/deps/v8/src/base/platform/platform-posix.cc
-index 5c93b3aaaf..2858a8c7dd 100644
+index 5c93b3a..2858a8c 100644
 --- a/a/deps/v8/src/base/platform/platform-posix.cc
 +++ b/b/deps/v8/src/base/platform/platform-posix.cc
 @@ -334,6 +334,12 @@ void* OS::GetRandomMmapAddr() {
@@ -1956,7 +2018,7 @@ index 5c93b3aaaf..2858a8c7dd 100644
  #if defined(V8_TARGET_OS_MACOS)
    DCHECK_EQ(1 << 14, AllocatePageSize());
 diff --git a/a/deps/v8/src/heap/base/asm/x64/push_registers_asm.cc b/b/deps/v8/src/heap/base/asm/x64/push_registers_asm.cc
-index 554caddfa7..8fdf05ad4d 100644
+index 554cadd..8fdf05a 100644
 --- a/a/deps/v8/src/heap/base/asm/x64/push_registers_asm.cc
 +++ b/b/deps/v8/src/heap/base/asm/x64/push_registers_asm.cc
 @@ -35,6 +35,8 @@ asm(
@@ -1983,7 +2045,7 @@ index 554caddfa7..8fdf05ad4d 100644
 +    );
 \ No newline at end of file
 diff --git a/a/deps/v8/src/trap-handler/handler-inside-posix.cc b/b/deps/v8/src/trap-handler/handler-inside-posix.cc
-index 0ce8abc1bb..afd323eb1c 100644
+index 0ce8abc..afd323e 100644
 --- a/a/deps/v8/src/trap-handler/handler-inside-posix.cc
 +++ b/b/deps/v8/src/trap-handler/handler-inside-posix.cc
 @@ -49,14 +49,8 @@ namespace trap_handler {
@@ -2115,7 +2177,7 @@ index 0ce8abc1bb..afd323eb1c 100644
 +}  // namespace v8
 \ No newline at end of file
 diff --git a/a/deps/v8/src/trap-handler/handler-outside.cc b/b/deps/v8/src/trap-handler/handler-outside.cc
-index 6e2b40d9f5..ede435b302 100644
+index 6e2b40d..ede435b 100644
 --- a/a/deps/v8/src/trap-handler/handler-outside.cc
 +++ b/b/deps/v8/src/trap-handler/handler-outside.cc
 @@ -307,11 +307,13 @@ bool EnableTrapHandler(bool use_v8_handler) {
@@ -2133,7 +2195,7 @@ index 6e2b40d9f5..ede435b302 100644
  }
  
 diff --git a/a/deps/v8/src/trap-handler/trap-handler.h b/b/deps/v8/src/trap-handler/trap-handler.h
-index bd6f19593d..4a59a87433 100644
+index bd6f195..4a59a87 100644
 --- a/a/deps/v8/src/trap-handler/trap-handler.h
 +++ b/b/deps/v8/src/trap-handler/trap-handler.h
 @@ -15,45 +15,13 @@
@@ -2195,7 +2257,7 @@ index bd6f19593d..4a59a87433 100644
 +#endif  // V8_TRAP_HANDLER_TRAP_HANDLER_H_
 \ No newline at end of file
 diff --git a/a/deps/zlib/zlib.gyp b/b/deps/zlib/zlib.gyp
-index 12449e7b02..0351850020 100644
+index 12449e7..0351850 100644
 --- a/a/deps/zlib/zlib.gyp
 +++ b/b/deps/zlib/zlib.gyp
 @@ -181,11 +181,18 @@
@@ -2219,7 +2281,7 @@ index 12449e7b02..0351850020 100644
                'cflags!': [ '-ansi' ],
                'cflags': [ '-Wno-implicit-fallthrough' ],
 diff --git a/a/doc/api/os.md b/b/doc/api/os.md
-index a2592a2f20..0a549702ea 100644
+index a2592a2..0a54970 100644
 --- a/a/doc/api/os.md
 +++ b/b/doc/api/os.md
 @@ -146,6 +146,13 @@ The properties included on each object include:
@@ -2238,7 +2300,7 @@ index a2592a2f20..0a549702ea 100644
  [`os.availableParallelism()`](#osavailableparallelism) for this purpose.
 diff --git a/b/doc_mobile/BUILDING.md b/b/doc_mobile/BUILDING.md
 new file mode 100644
-index 0000000000..85538bb866
+index 0000000..85538bb
 --- /dev/null
 +++ b/b/doc_mobile/BUILDING.md
 @@ -0,0 +1,129 @@
@@ -2373,7 +2435,7 @@ index 0000000000..85538bb866
 +  - The universal framework, that runs on iOS devices and simulators: `out_ios/Release-universal/NodeMobile.framework`
 diff --git a/b/doc_mobile/CHANGELOG.md b/b/doc_mobile/CHANGELOG.md
 new file mode 100644
-index 0000000000..35542149be
+index 0000000..3554214
 --- /dev/null
 +++ b/b/doc_mobile/CHANGELOG.md
 @@ -0,0 +1,521 @@
@@ -2900,7 +2962,7 @@ index 0000000000..35542149be
 +* [[`651daf16ca`](https://github.com/janeasystems/nodejs-mobile/commit/651daf16cab830c240c91e1e9a6823edd213db59)] - android: set host_os=mac if building on macOS (Jaime Bernardo)
 diff --git a/b/doc_mobile/CONTRIBUTING.md b/b/doc_mobile/CONTRIBUTING.md
 new file mode 100644
-index 0000000000..4a141ee54f
+index 0000000..4a141ee
 --- /dev/null
 +++ b/b/doc_mobile/CONTRIBUTING.md
 @@ -0,0 +1,57 @@
@@ -2963,7 +3025,7 @@ index 0000000000..4a141ee54f
 +  this project or the open source license(s) involved.
 diff --git a/b/doc_mobile/FAQ.md b/b/doc_mobile/FAQ.md
 new file mode 100644
-index 0000000000..a5d2da96e1
+index 0000000..a5d2da9
 --- /dev/null
 +++ b/b/doc_mobile/FAQ.md
 @@ -0,0 +1,55 @@
@@ -3024,7 +3086,7 @@ index 0000000000..a5d2da96e1
 +
 diff --git a/b/doc_mobile/PATCHES.md b/b/doc_mobile/PATCHES.md
 new file mode 100644
-index 0000000000..f62ffe5883
+index 0000000..f62ffe5
 --- /dev/null
 +++ b/b/doc_mobile/PATCHES.md
 @@ -0,0 +1,206 @@
@@ -3236,7 +3298,7 @@ index 0000000000..f62ffe5883
 +project description; it is listed under mobile-only files above.
 diff --git a/b/doc_mobile/RELEASING.md b/b/doc_mobile/RELEASING.md
 new file mode 100644
-index 0000000000..e7babbf933
+index 0000000..e7babbf
 --- /dev/null
 +++ b/b/doc_mobile/RELEASING.md
 @@ -0,0 +1,32 @@
@@ -3274,7 +3336,7 @@ index 0000000000..e7babbf933
 +16. git commit as `src: unflag NODE_VERSION_IS_RELEASE`
 diff --git a/b/doc_mobile/TESTING.md b/b/doc_mobile/TESTING.md
 new file mode 100644
-index 0000000000..84a597adf1
+index 0000000..84a597a
 --- /dev/null
 +++ b/b/doc_mobile/TESTING.md
 @@ -0,0 +1,126 @@
@@ -3405,7 +3467,7 @@ index 0000000000..84a597adf1
 +DEVICE_ID=ENU7N123456789A JOBS=0 ./tools/test.py --report -j 0 --flaky-tests=skip --arch android parallel sequential message
 +```
 diff --git a/a/lib/internal/modules/cjs/loader.js b/b/lib/internal/modules/cjs/loader.js
-index afa8213567..4817579f39 100644
+index afa8213..4817579 100644
 --- a/a/lib/internal/modules/cjs/loader.js
 +++ b/b/lib/internal/modules/cjs/loader.js
 @@ -2180,7 +2180,7 @@ Module.createRequire = createRequire;
@@ -3418,7 +3480,7 @@ index afa8213567..4817579f39 100644
    // process.execPath is $PREFIX/bin/node except on Windows where it is
    // $PREFIX\node.exe where $PREFIX is the root of the Node.js installation.
 diff --git a/a/node.gyp b/b/node.gyp
-index 930a567938..94e9389f82 100644
+index 930a567..94e9389 100644
 --- a/a/node.gyp
 +++ b/b/node.gyp
 @@ -925,7 +925,8 @@
@@ -3512,7 +3574,7 @@ index 930a567938..94e9389f82 100644
            'defines': [ 'NODE_MKSNAPSHOT_USE_ARRAY_LITERALS=1' ],
          }],
 diff --git a/a/node.gypi b/b/node.gypi
-index 18bdeeb467..06ecab982f 100644
+index 18bdeeb..06ecab9 100644
 --- a/a/node.gypi
 +++ b/b/node.gypi
 @@ -264,6 +264,11 @@
@@ -3567,7 +3629,7 @@ index 18bdeeb467..06ecab982f 100644
    ],
  }
 diff --git a/a/src/crypto/crypto_context.cc b/b/src/crypto/crypto_context.cc
-index fd56e8e934..d3ac73afc7 100644
+index fd56e8e..d3ac73a 100644
 --- a/a/src/crypto/crypto_context.cc
 +++ b/b/src/crypto/crypto_context.cc
 @@ -341,6 +341,9 @@ bool isSelfIssued(X509* cert) {
@@ -3617,7 +3679,7 @@ index fd56e8e934..d3ac73afc7 100644
  }
  
 diff --git a/a/src/debug_utils.cc b/b/src/debug_utils.cc
-index 2166e54aba..b735c1e7d2 100644
+index 2166e54..b735c1e 100644
 --- a/a/src/debug_utils.cc
 +++ b/b/src/debug_utils.cc
 @@ -532,7 +532,33 @@ void FWrite(FILE* file, const std::string& str) {
@@ -3656,7 +3718,7 @@ index 2166e54aba..b735c1e7d2 100644
    }
  #endif
 diff --git a/a/src/node.cc b/b/src/node.cc
-index 0fe98bee62..6dd0bae586 100644
+index 0fe98be..6dd0bae 100644
 --- a/a/src/node.cc
 +++ b/b/src/node.cc
 @@ -698,6 +698,8 @@ void ResetStdio() {
@@ -3684,7 +3746,7 @@ index 0fe98bee62..6dd0bae586 100644
 +#endif  // !HAVE_INSPECTOR
 \ No newline at end of file
 diff --git a/a/src/node_credentials.cc b/b/src/node_credentials.cc
-index d1f7c6e2a8..5113bae1fa 100644
+index d1f7c6e..5113bae 100644
 --- a/a/src/node_credentials.cc
 +++ b/b/src/node_credentials.cc
 @@ -181,6 +181,19 @@ static char* name_by_uid(uid_t uid) {
@@ -3785,7 +3847,7 @@ index d1f7c6e2a8..5113bae1fa 100644
 +                                node::credentials::RegisterExternalReferences)
 \ No newline at end of file
 diff --git a/a/src/node_env_var.cc b/b/src/node_env_var.cc
-index dcf9a04a6f..7da36aeab6 100644
+index dcf9a04..7da36ae 100644
 --- a/a/src/node_env_var.cc
 +++ b/b/src/node_env_var.cc
 @@ -295,7 +295,9 @@ std::shared_ptr<KVStore> KVStore::Clone(Isolate* isolate) const {
@@ -3807,7 +3869,7 @@ index dcf9a04a6f..7da36aeab6 100644
 +NODE_BINDING_EXTERNAL_REFERENCE(env_var, node::RegisterEnvVarExternalReferences)
 \ No newline at end of file
 diff --git a/a/src/node_internals.h b/b/src/node_internals.h
-index dc228f8e1e..c0ef621060 100644
+index dc228f8..c0ef621 100644
 --- a/a/src/node_internals.h
 +++ b/b/src/node_internals.h
 @@ -326,7 +326,7 @@ class ThreadPoolWork {
@@ -3820,7 +3882,7 @@ index dc228f8e1e..c0ef621060 100644
  #endif  // defined(__POSIX__) && !defined(__ANDROID__) && !defined(__CloudABI__)
  
 diff --git a/a/src/node_metadata.cc b/b/src/node_metadata.cc
-index e63e7810bf..317677862f 100644
+index e63e781..3176778 100644
 --- a/a/src/node_metadata.cc
 +++ b/b/src/node_metadata.cc
 @@ -48,6 +48,10 @@
@@ -3845,7 +3907,7 @@ index e63e7810bf..317677862f 100644
    brotli =
      std::to_string(BrotliEncoderVersion() >> 24) +
 diff --git a/a/src/node_metadata.h b/b/src/node_metadata.h
-index 8703e4315a..4570990f25 100644
+index 8703e43..4570990 100644
 --- a/a/src/node_metadata.h
 +++ b/b/src/node_metadata.h
 @@ -82,6 +82,13 @@ namespace node {
@@ -3872,7 +3934,7 @@ index 8703e4315a..4570990f25 100644
  #define V(key) +1
 diff --git a/b/src/node_mobile_version.h b/b/src/node_mobile_version.h
 new file mode 100644
-index 0000000000..bce375770e
+index 0000000..bce3757
 --- /dev/null
 +++ b/b/src/node_mobile_version.h
 @@ -0,0 +1,24 @@
@@ -3901,7 +3963,7 @@ index 0000000000..bce375770e
 +
 +#endif  // SRC_NODE_MOBILE_VERSION_H_
 diff --git a/a/test/common/index.js b/b/test/common/index.js
-index 0f2d695bbc..a722eedcfb 100644
+index 0f2d695..a722eed 100644
 --- a/a/test/common/index.js
 +++ b/b/test/common/index.js
 @@ -161,6 +161,8 @@ const isFreeBSD = process.platform === 'freebsd';
@@ -3932,7 +3994,7 @@ index 0f2d695bbc..a722eedcfb 100644
 +});
 \ No newline at end of file
 diff --git a/a/test/common/index.mjs b/b/test/common/index.mjs
-index a9704d83c2..7d11acd371 100644
+index a9704d8..7d11acd 100644
 --- a/a/test/common/index.mjs
 +++ b/b/test/common/index.mjs
 @@ -23,9 +23,11 @@ const {
@@ -3960,7 +4022,7 @@ index a9704d83c2..7d11acd371 100644
    isOpenBSD,
    isMacOS,
 diff --git a/a/test/message/message.status b/b/test/message/message.status
-index bd3f488b7b..2f94651a74 100644
+index bd3f488..2f94651 100644
 --- a/a/test/message/message.status
 +++ b/b/test/message/message.status
 @@ -17,3 +17,43 @@ prefix message
@@ -4008,7 +4070,7 @@ index bd3f488b7b..2f94651a74 100644
 +#
 +esm_loader_not_found_cjs_hint_relative: SKIP
 diff --git a/a/test/message/testcfg.py b/b/test/message/testcfg.py
-index 5470fd2bd9..4db0a9d5c6 100644
+index 5470fd2..4db0a9d 100644
 --- a/a/test/message/testcfg.py
 +++ b/b/test/message/testcfg.py
 @@ -47,8 +47,10 @@ class MessageTestCase(test.TestCase):
@@ -4037,7 +4099,7 @@ index 5470fd2bd9..4db0a9d5c6 100644
      return result
  
 diff --git a/a/test/parallel/parallel.status b/b/test/parallel/parallel.status
-index 38581a1e40..3e6005eb7b 100644
+index 38581a1..3e6005e 100644
 --- a/a/test/parallel/parallel.status
 +++ b/b/test/parallel/parallel.status
 @@ -158,3 +158,922 @@ test-http-correct-hostname: SKIP
@@ -4964,7 +5026,7 @@ index 38581a1e40..3e6005eb7b 100644
 +test-runner-run: SKIP # some paths were not correct
 +
 diff --git a/a/test/parallel/test-aborted-util.js b/b/test/parallel/test-aborted-util.js
-index ff29578507..3339e44243 100644
+index ff29578..3339e44 100644
 --- a/a/test/parallel/test-aborted-util.js
 +++ b/b/test/parallel/test-aborted-util.js
 @@ -87,4 +87,4 @@ test('Does not hang forever', { skip: !lazySpawn() }, async () => {
@@ -4975,7 +5037,7 @@ index ff29578507..3339e44243 100644
 +});
 \ No newline at end of file
 diff --git a/a/test/parallel/test-assert-deep.js b/b/test/parallel/test-assert-deep.js
-index 3350b67821..382eea4955 100644
+index 3350b67..382eea4 100644
 --- a/a/test/parallel/test-assert-deep.js
 +++ b/b/test/parallel/test-assert-deep.js
 @@ -995,6 +995,12 @@ test('Additional tests', () => {
@@ -4999,7 +5061,7 @@ index 3350b67821..382eea4955 100644
 +});
 \ No newline at end of file
 diff --git a/a/test/parallel/test-assert.js b/b/test/parallel/test-assert.js
-index 79ff514bc9..4525fac748 100644
+index 79ff514..4525fac 100644
 --- a/a/test/parallel/test-assert.js
 +++ b/b/test/parallel/test-assert.js
 @@ -1300,6 +1300,12 @@ test('Additional assert', () => {
@@ -5023,7 +5085,7 @@ index 79ff514bc9..4525fac748 100644
 +/* eslint-enable no-restricted-properties */
 \ No newline at end of file
 diff --git a/a/test/parallel/test-dgram-bind-fd.js b/b/test/parallel/test-dgram-bind-fd.js
-index daf7f8064b..76c2ce82dd 100644
+index daf7f80..76c2ce8 100644
 --- a/a/test/parallel/test-dgram-bind-fd.js
 +++ b/b/test/parallel/test-dgram-bind-fd.js
 @@ -77,7 +77,7 @@ const BUFFER_SIZE = 4096;
@@ -5036,7 +5098,7 @@ index daf7f8064b..76c2ce82dd 100644
          assert.strictEqual(recvBufferSize, expectedBufferSize);
          assert.strictEqual(sendBufferSize, expectedBufferSize);
 diff --git a/a/test/parallel/test-dgram-membership.js b/b/test/parallel/test-dgram-membership.js
-index 052deb92d6..19e9b0e81e 100644
+index 052deb9..19e9b0e 100644
 --- a/a/test/parallel/test-dgram-membership.js
 +++ b/b/test/parallel/test-dgram-membership.js
 @@ -108,7 +108,10 @@ const setup = dgram.createSocket.bind(dgram, { type: 'udp4', reuseAddr: true });
@@ -5064,7 +5126,7 @@ index 052deb92d6..19e9b0e81e 100644
      message: 'dropSourceSpecificMembership EINVAL'
    });
 diff --git a/a/test/parallel/test-dgram-socket-buffer-size.js b/b/test/parallel/test-dgram-socket-buffer-size.js
-index fcc492a958..53f9045f99 100644
+index fcc492a..53f9045 100644
 --- a/a/test/parallel/test-dgram-socket-buffer-size.js
 +++ b/b/test/parallel/test-dgram-socket-buffer-size.js
 @@ -114,7 +114,7 @@ function getExpectedError(type) {
@@ -5077,7 +5139,7 @@ index fcc492a958..53f9045f99 100644
      assert.strictEqual(socket.getSendBufferSize(), expectedBufferSize);
      socket.close();
 diff --git a/a/test/parallel/test-fs-copyfile.js b/b/test/parallel/test-fs-copyfile.js
-index 51d7153de0..9b1395f99b 100644
+index 51d7153..9b1395f 100644
 --- a/a/test/parallel/test-fs-copyfile.js
 +++ b/b/test/parallel/test-fs-copyfile.js
 @@ -68,7 +68,8 @@ try {
@@ -5091,7 +5153,7 @@ index 51d7153de0..9b1395f99b 100644
    assert.strictEqual(err.dest, dest);
  }
 diff --git a/a/test/parallel/test-fs-lchmod.js b/b/test/parallel/test-fs-lchmod.js
-index d439710291..eef18763ae 100644
+index d439710..eef1876 100644
 --- a/a/test/parallel/test-fs-lchmod.js
 +++ b/b/test/parallel/test-fs-lchmod.js
 @@ -9,7 +9,7 @@ const f = __filename;
@@ -5111,7 +5173,7 @@ index d439710291..eef18763ae 100644
 +});
 \ No newline at end of file
 diff --git a/a/test/parallel/test-fs-mkdir.js b/b/test/parallel/test-fs-mkdir.js
-index 185da03aeb..31124336b3 100644
+index 185da03..3112433 100644
 --- a/a/test/parallel/test-fs-mkdir.js
 +++ b/b/test/parallel/test-fs-mkdir.js
 @@ -218,7 +218,7 @@ function nextdir() {
@@ -5131,7 +5193,7 @@ index 185da03aeb..31124336b3 100644
 +process.nextTick(() => {});
 \ No newline at end of file
 diff --git a/a/test/parallel/test-fs-open-flags.js b/b/test/parallel/test-fs-open-flags.js
-index 55478247f6..21c9e65399 100644
+index 5547824..21c9e65 100644
 --- a/a/test/parallel/test-fs-open-flags.js
 +++ b/b/test/parallel/test-fs-open-flags.js
 @@ -82,7 +82,7 @@ assert.throws(
@@ -5151,7 +5213,7 @@ index 55478247f6..21c9e65399 100644
 +}
 \ No newline at end of file
 diff --git a/a/test/parallel/test-fs-promises.js b/b/test/parallel/test-fs-promises.js
-index 5866c685f5..851398f148 100644
+index 5866c68..851398f 100644
 --- a/a/test/parallel/test-fs-promises.js
 +++ b/b/test/parallel/test-fs-promises.js
 @@ -321,7 +321,7 @@ async function executeOnHandle(dest, func) {
@@ -5180,7 +5242,7 @@ index 5866c685f5..851398f148 100644
 +}
 \ No newline at end of file
 diff --git a/a/test/parallel/test-fs-read-file-sync-hostname.js b/b/test/parallel/test-fs-read-file-sync-hostname.js
-index 599f48b6cc..9ae4c536e4 100644
+index 599f48b..9ae4c53 100644
 --- a/a/test/parallel/test-fs-read-file-sync-hostname.js
 +++ b/b/test/parallel/test-fs-read-file-sync-hostname.js
 @@ -21,7 +21,7 @@
@@ -5193,7 +5255,7 @@ index 599f48b6cc..9ae4c536e4 100644
  
  const assert = require('assert');
 diff --git a/a/test/parallel/test-fs-readdir-stack-overflow.js b/b/test/parallel/test-fs-readdir-stack-overflow.js
-index e35ad87363..fef94c8620 100644
+index e35ad87..fef94c8 100644
 --- a/a/test/parallel/test-fs-readdir-stack-overflow.js
 +++ b/b/test/parallel/test-fs-readdir-stack-overflow.js
 @@ -1,9 +1,16 @@
@@ -5215,7 +5277,7 @@ index e35ad87363..fef94c8620 100644
  function recurse() {
    fs.readdirSync('.');
 diff --git a/a/test/parallel/test-fs-readdir-ucs2.js b/b/test/parallel/test-fs-readdir-ucs2.js
-index b541ecd32f..c05ebe9bc0 100644
+index b541ecd..c05ebe9 100644
 --- a/a/test/parallel/test-fs-readdir-ucs2.js
 +++ b/b/test/parallel/test-fs-readdir-ucs2.js
 @@ -1,7 +1,7 @@
@@ -5228,7 +5290,7 @@ index b541ecd32f..c05ebe9bc0 100644
  
  const path = require('path');
 diff --git a/a/test/parallel/test-fs-realpath-native.js b/b/test/parallel/test-fs-realpath-native.js
-index d6f319a015..9cff33fe27 100644
+index d6f319a..9cff33f 100644
 --- a/a/test/parallel/test-fs-realpath-native.js
 +++ b/b/test/parallel/test-fs-realpath-native.js
 @@ -2,9 +2,16 @@
@@ -5249,7 +5311,7 @@ index d6f319a015..9cff33fe27 100644
    fs.realpathSync.native('./test/parallel/test-fs-realpath-native.js')
      .toLowerCase(),
 diff --git a/a/test/parallel/test-fs-realpath.js b/b/test/parallel/test-fs-realpath.js
-index 6ad074397e..c27aee2759 100644
+index 6ad0743..c27aee2 100644
 --- a/a/test/parallel/test-fs-realpath.js
 +++ b/b/test/parallel/test-fs-realpath.js
 @@ -259,7 +259,13 @@ function test_cyclic_link_overprotection(realpath, realpathSync, callback) {
@@ -5268,7 +5330,7 @@ index 6ad074397e..c27aee2759 100644
      // Continue regardless of error.
    }
 diff --git a/a/test/parallel/test-fs-rmdir-recursive.js b/b/test/parallel/test-fs-rmdir-recursive.js
-index 77c205794b..4c52904b43 100644
+index 77c2057..4c52904 100644
 --- a/a/test/parallel/test-fs-rmdir-recursive.js
 +++ b/b/test/parallel/test-fs-rmdir-recursive.js
 @@ -7,6 +7,12 @@ const fs = require('fs');
@@ -5285,7 +5347,7 @@ index 77c205794b..4c52904b43 100644
    'DeprecationWarning',
    'In future versions of Node.js, fs.rmdir(path, { recursive: true }) ' +
 diff --git a/a/test/parallel/test-fs-stat.js b/b/test/parallel/test-fs-stat.js
-index 93bf6573a1..b323f665a8 100644
+index 93bf657..b323f66 100644
 --- a/a/test/parallel/test-fs-stat.js
 +++ b/b/test/parallel/test-fs-stat.js
 @@ -24,6 +24,13 @@ const common = require('../common');
@@ -5303,7 +5365,7 @@ index 93bf6573a1..b323f665a8 100644
  fs.stat('.', common.mustSucceed(function(stats) {
    assert.ok(stats.mtime instanceof Date);
 diff --git a/a/test/parallel/test-fs-watch.js b/b/test/parallel/test-fs-watch.js
-index 5194e04fce..b85913a1bc 100644
+index 5194e04..b85913a 100644
 --- a/a/test/parallel/test-fs-watch.js
 +++ b/b/test/parallel/test-fs-watch.js
 @@ -24,14 +24,14 @@ class WatchTestCase {
@@ -5349,7 +5411,7 @@ index 5194e04fce..b85913a1bc 100644
 +});
 \ No newline at end of file
 diff --git a/a/test/parallel/test-fs-watchfile.js b/b/test/parallel/test-fs-watchfile.js
-index bd86835d9f..29a83f2fe2 100644
+index bd86835..29a83f2 100644
 --- a/a/test/parallel/test-fs-watchfile.js
 +++ b/b/test/parallel/test-fs-watchfile.js
 @@ -84,7 +84,7 @@ watcher.on('stop', common.mustCall());
@@ -5369,7 +5431,7 @@ index bd86835d9f..29a83f2fe2 100644
 +}
 \ No newline at end of file
 diff --git a/a/test/parallel/test-http-response-setheaders.js b/b/test/parallel/test-http-response-setheaders.js
-index e05d3e2dc3..6317a022fc 100644
+index e05d3e2..6317a02 100644
 --- a/a/test/parallel/test-http-response-setheaders.js
 +++ b/b/test/parallel/test-http-response-setheaders.js
 @@ -6,12 +6,15 @@ const assert = require('assert');
@@ -5406,7 +5468,7 @@ index e05d3e2dc3..6317a022fc 100644
  {
    const server = http.createServer({ requireHostHeader: false }, common.mustCall((req, res) => {
 diff --git a/a/test/parallel/test-http2-respond-file-error-dir.js b/b/test/parallel/test-http2-respond-file-error-dir.js
-index e5d0cfe880..ff428d3db2 100644
+index e5d0cfe..ff428d3 100644
 --- a/a/test/parallel/test-http2-respond-file-error-dir.js
 +++ b/b/test/parallel/test-http2-respond-file-error-dir.js
 @@ -5,6 +5,13 @@ if (!common.hasCrypto)
@@ -5425,7 +5487,7 @@ index e5d0cfe880..ff428d3db2 100644
  server.on('stream', (stream) => {
 diff --git a/b/test/parallel/test-mobile-worker-env-clone.js b/b/test/parallel/test-mobile-worker-env-clone.js
 new file mode 100644
-index 0000000000..2aa156854d
+index 0000000..2aa1568
 --- /dev/null
 +++ b/b/test/parallel/test-mobile-worker-env-clone.js
 @@ -0,0 +1,94 @@
@@ -5524,7 +5586,7 @@ index 0000000000..2aa156854d
 +
 +main().then(common.mustCall());
 diff --git a/a/test/parallel/test-net-connect-options-fd.js b/b/test/parallel/test-net-connect-options-fd.js
-index bd761cf072..c913299ef7 100644
+index bd761cf..c913299 100644
 --- a/a/test/parallel/test-net-connect-options-fd.js
 +++ b/b/test/parallel/test-net-connect-options-fd.js
 @@ -35,7 +35,7 @@ const CLIENT_VARIANTS = 6;  // Same length as array above
@@ -5537,7 +5599,7 @@ index bd761cf072..c913299ef7 100644
    let counter = 0;
    let socketCounter = 0;
 diff --git a/a/test/parallel/test-os.js b/b/test/parallel/test-os.js
-index f15499d692..3c3c09b835 100644
+index f15499d..3c3c09b 100644
 --- a/a/test/parallel/test-os.js
 +++ b/b/test/parallel/test-os.js
 @@ -99,17 +99,20 @@ if (!common.isIBMi) {
@@ -5573,7 +5635,7 @@ index f15499d692..3c3c09b835 100644
  
  const type = os.type();
 diff --git a/a/test/parallel/test-parse-args.mjs b/b/test/parallel/test-parse-args.mjs
-index 706a3b24f1..9525117a7c 100644
+index 706a3b2..9525117 100644
 --- a/a/test/parallel/test-parse-args.mjs
 +++ b/b/test/parallel/test-parse-args.mjs
 @@ -4,6 +4,8 @@ import assert from 'node:assert';
@@ -5586,7 +5648,7 @@ index 706a3b24f1..9525117a7c 100644
    const args = ['-f'];
    const expected = { values: { __proto__: null, f: true }, positionals: [] };
 diff --git a/a/test/parallel/test-process-constants-noatime.js b/b/test/parallel/test-process-constants-noatime.js
-index bd1a848ed7..a4192a3a8e 100644
+index bd1a848..a4192a3 100644
 --- a/a/test/parallel/test-process-constants-noatime.js
 +++ b/b/test/parallel/test-process-constants-noatime.js
 @@ -4,7 +4,7 @@ const common = require('../common');
@@ -5599,7 +5661,7 @@ index bd1a848ed7..a4192a3a8e 100644
    assert.strictEqual(constants.O_NOATIME, 0x40000);
  } else {
 diff --git a/a/test/parallel/test-process-dlopen-error-message-crash.js b/b/test/parallel/test-process-dlopen-error-message-crash.js
-index de8b303319..261a2c8577 100644
+index de8b303..261a2c8 100644
 --- a/a/test/parallel/test-process-dlopen-error-message-crash.js
 +++ b/b/test/parallel/test-process-dlopen-error-message-crash.js
 @@ -10,6 +10,7 @@ tmpdir.refresh();
@@ -5621,7 +5683,7 @@ index de8b303319..261a2c8577 100644
  const strangeBindingPath = `${tmpdir.path}/binding-%s.node`;
  // Ensure that the addon directory exists, but skip the remainder of the test if
 diff --git a/a/test/parallel/test-process-getactiveresources-track-active-requests.js b/b/test/parallel/test-process-getactiveresources-track-active-requests.js
-index 12957ff956..c6048e61a4 100644
+index 12957ff..c6048e6 100644
 --- a/a/test/parallel/test-process-getactiveresources-track-active-requests.js
 +++ b/b/test/parallel/test-process-getactiveresources-track-active-requests.js
 @@ -8,4 +8,5 @@ for (let i = 0; i < 12; i++) {
@@ -5632,7 +5694,7 @@ index 12957ff956..c6048e61a4 100644
 +// nodejs-mobile patch to add +1 representing PipeWrap
 +assert.strictEqual(process.getActiveResourcesInfo().length, 12+1);
 diff --git a/a/test/parallel/test-process-getactiveresources.js b/b/test/parallel/test-process-getactiveresources.js
-index a2df7d580d..7851be0936 100644
+index a2df7d5..7851be0 100644
 --- a/a/test/parallel/test-process-getactiveresources.js
 +++ b/b/test/parallel/test-process-getactiveresources.js
 @@ -6,4 +6,8 @@ const assert = require('assert');
@@ -5646,7 +5708,7 @@ index a2df7d580d..7851be0936 100644
 +  'Timeout'
 +]);
 diff --git a/a/test/parallel/test-process-versions.js b/b/test/parallel/test-process-versions.js
-index 7f54beeea6..b114a633a4 100644
+index 7f54bee..b114a63 100644
 --- a/a/test/parallel/test-process-versions.js
 +++ b/b/test/parallel/test-process-versions.js
 @@ -3,7 +3,9 @@ const common = require('../common');
@@ -5670,7 +5732,7 @@ index 7f54beeea6..b114a633a4 100644
 +const expectedAcornVersion = '8.19.0'; // acorn.version;
  assert.strictEqual(process.versions.acorn, expectedAcornVersion);
 diff --git a/a/test/parallel/test-repl-options.js b/b/test/parallel/test-repl-options.js
-index 0cea1d5be4..eded67e632 100644
+index 0cea1d5..eded67e 100644
 --- a/a/test/parallel/test-repl-options.js
 +++ b/b/test/parallel/test-repl-options.js
 @@ -111,7 +111,11 @@ assert.strictEqual(r4.getPrompt(), '> ');
@@ -5687,7 +5749,7 @@ index 0cea1d5be4..eded67e632 100644
  assert.strictEqual(r4.ignoreUndefined, false);
  assert.strictEqual(r4.replMode, repl.REPL_MODE_SLOPPY);
 diff --git a/a/test/parallel/test-runner-concurrency.js b/b/test/parallel/test-runner-concurrency.js
-index 2cb01bdc26..32e79d8603 100644
+index 2cb01bd..32e79d8 100644
 --- a/a/test/parallel/test-runner-concurrency.js
 +++ b/b/test/parallel/test-runner-concurrency.js
 @@ -86,6 +86,8 @@ describe('concurrency: true implies Infinity', { concurrency: true }, () => {
@@ -5706,7 +5768,7 @@ index 2cb01bdc26..32e79d8603 100644
 +*/
 \ No newline at end of file
 diff --git a/a/test/parallel/test-signal-handler.js b/b/test/parallel/test-signal-handler.js
-index b84d2063a2..72978ae5c0 100644
+index b84d206..72978ae 100644
 --- a/a/test/parallel/test-signal-handler.js
 +++ b/b/test/parallel/test-signal-handler.js
 @@ -33,11 +33,17 @@ if (!isMainThread) {
@@ -5746,7 +5808,7 @@ index b84d2063a2..72978ae5c0 100644
 +process.kill(process.pid, 'SIGHUP');
 \ No newline at end of file
 diff --git a/a/test/parallel/test-watch-mode-files_watcher.mjs b/b/test/parallel/test-watch-mode-files_watcher.mjs
-index 10e078286e..9c4ec8787d 100644
+index 10e0782..9c4ec87 100644
 --- a/a/test/parallel/test-watch-mode-files_watcher.mjs
 +++ b/b/test/parallel/test-watch-mode-files_watcher.mjs
 @@ -228,6 +228,8 @@ describe('watch mode file watcher', () => {
@@ -5765,7 +5827,7 @@ index 10e078286e..9c4ec8787d 100644
 +  */
  });
 diff --git a/a/test/sequential/sequential.status b/b/test/sequential/sequential.status
-index f155b67473..d227b84f53 100644
+index f155b67..d227b84 100644
 --- a/a/test/sequential/sequential.status
 +++ b/b/test/sequential/sequential.status
 @@ -33,6 +33,94 @@ test-perf-hooks: SKIP
@@ -5866,7 +5928,7 @@ index f155b67473..d227b84f53 100644
 +test-watch-mode-inspect: SKIP
 \ No newline at end of file
 diff --git a/a/test/sequential/test-async-wrap-getasyncid.js b/b/test/sequential/test-async-wrap-getasyncid.js
-index ef48f457a8..2e3dadac93 100644
+index ef48f45..2e3dada 100644
 --- a/a/test/sequential/test-async-wrap-getasyncid.js
 +++ b/b/test/sequential/test-async-wrap-getasyncid.js
 @@ -77,6 +77,12 @@ const { getSystemErrorName } = require('util');
@@ -5905,7 +5967,7 @@ index ef48f457a8..2e3dadac93 100644
 +}
 \ No newline at end of file
 diff --git a/a/test/sequential/test-fs-watch.js b/b/test/sequential/test-fs-watch.js
-index 8db27a79e3..e45e45a360 100644
+index 8db27a7..e45e45a 100644
 --- a/a/test/sequential/test-fs-watch.js
 +++ b/b/test/sequential/test-fs-watch.js
 @@ -38,6 +38,8 @@ if (!isMainThread) {
@@ -5925,7 +5987,7 @@ index 8db27a79e3..e45e45a360 100644
 +}
 \ No newline at end of file
 diff --git a/a/test/sequential/test-gc-http-client-onerror.js b/b/test/sequential/test-gc-http-client-onerror.js
-index 1c311c6a9b..e424aac2a0 100644
+index 1c311c6..e424aac 100644
 --- a/a/test/sequential/test-gc-http-client-onerror.js
 +++ b/b/test/sequential/test-gc-http-client-onerror.js
 @@ -6,7 +6,13 @@
@@ -5952,7 +6014,7 @@ index 1c311c6a9b..e424aac2a0 100644
 \ No newline at end of file
 diff --git a/b/tools/android_build.sh b/b/tools/android_build.sh
 new file mode 100644
-index 0000000000..179846acd9
+index 0000000..179846a
 --- /dev/null
 +++ b/b/tools/android_build.sh
 @@ -0,0 +1,72 @@
@@ -6030,7 +6092,7 @@ index 0000000000..179846acd9
 +cd "$ROOT"
 diff --git a/b/tools/copy_libnode_headers.sh b/b/tools/copy_libnode_headers.sh
 new file mode 100644
-index 0000000000..86b51fb3fa
+index 0000000..86b51fb
 --- /dev/null
 +++ b/b/tools/copy_libnode_headers.sh
 @@ -0,0 +1,47 @@
@@ -6081,8 +6143,39 @@ index 0000000000..86b51fb3fa
 +cp deps/v8/include/cppgc/*.h $HEADERS/cppgc/
 +mkdir -p $HEADERS/cppgc/internal
 +cp deps/v8/include/cppgc/internal/*.h $HEADERS/cppgc/internal/
+diff --git a/b/tools/fix_host_arch.py b/b/tools/fix_host_arch.py
+new file mode 100644
+index 0000000..ecf880b
+--- /dev/null
++++ b/b/tools/fix_host_arch.py
+@@ -0,0 +1,25 @@
++#!/usr/bin/env python3
++"""Patch generated gyp makefiles so host tools build for x86_64.
++
++gyp's xcode_emulation defaults ARCHS to i386 for the iOS flavor, which
++mismatches the x86_64 host libraries (libuv) at link time. The host
++toolchain on the build machine is x86_64, so rewrite the arch token in
++the generated *.host.mk files before invoking make.
++"""
++
++import glob
++import sys
++
++root = sys.argv[1] if len(sys.argv) > 1 else "out"
++old = "\n\ti386 \\\n"
++new = "\n\tx86_64 \\\n"
++
++patched = 0
++for path in glob.glob(root + "/**/*.host.mk", recursive=True):
++    text = open(path).read()
++    updated = text.replace(old, new)
++    if updated != text:
++        open(path, "w").write(updated)
++        patched += 1
++
++print("fix_host_arch: patched %d host makefiles" % patched)
 diff --git a/a/tools/gyp/pylib/gyp/common.py b/b/tools/gyp/pylib/gyp/common.py
-index 223ce47b00..86f3a2845d 100644
+index 223ce47..86f3a28 100644
 --- a/a/tools/gyp/pylib/gyp/common.py
 +++ b/b/tools/gyp/pylib/gyp/common.py
 @@ -549,7 +549,7 @@ def CopyTool(flavor, out_path, generator_flags={}):
@@ -6102,7 +6195,7 @@ index 223ce47b00..86f3a2845d 100644
 +        return False
 \ No newline at end of file
 diff --git a/a/tools/gyp/pylib/gyp/generator/make.py b/b/tools/gyp/pylib/gyp/generator/make.py
-index 16b6f4e80b..a5652a1f73 100644
+index 16b6f4e..a5652a1 100644
 --- a/a/tools/gyp/pylib/gyp/generator/make.py
 +++ b/b/tools/gyp/pylib/gyp/generator/make.py
 @@ -66,8 +66,8 @@ generator_filelist_paths = None
@@ -6277,7 +6370,7 @@ index 16b6f4e80b..a5652a1f73 100644
 +    root_makefile.close()
 \ No newline at end of file
 diff --git a/a/tools/gyp/pylib/gyp/generator/ninja.py b/b/tools/gyp/pylib/gyp/generator/ninja.py
-index 3ceaf470ce..d20b9aecb3 100644
+index 3ceaf47..d20b9ae 100644
 --- a/a/tools/gyp/pylib/gyp/generator/ninja.py
 +++ b/b/tools/gyp/pylib/gyp/generator/ninja.py
 @@ -42,7 +42,8 @@ generator_default_variables = {
@@ -6525,7 +6618,7 @@ index 3ceaf470ce..d20b9aecb3 100644
 +                )
 \ No newline at end of file
 diff --git a/a/tools/gyp/pylib/gyp/xcode_emulation.py b/b/tools/gyp/pylib/gyp/xcode_emulation.py
-index d13eaa9af2..3258b8aadb 100644
+index d13eaa9..3258b8a 100644
 --- a/a/tools/gyp/pylib/gyp/xcode_emulation.py
 +++ b/b/tools/gyp/pylib/gyp/xcode_emulation.py
 @@ -652,7 +652,10 @@ class XcodeSettings:
@@ -6559,7 +6652,7 @@ index d13eaa9af2..3258b8aadb 100644
 \ No newline at end of file
 diff --git a/b/tools/ios-framework/NodeMobile/Info.plist b/b/tools/ios-framework/NodeMobile/Info.plist
 new file mode 100644
-index 0000000000..cda5ebba15
+index 0000000..cda5ebb
 --- /dev/null
 +++ b/b/tools/ios-framework/NodeMobile/Info.plist
 @@ -0,0 +1,32 @@
@@ -6597,7 +6690,7 @@ index 0000000000..cda5ebba15
 +</plist>
 diff --git a/b/tools/ios-framework/NodeMobile/NodeMobile.cpp b/b/tools/ios-framework/NodeMobile/NodeMobile.cpp
 new file mode 100644
-index 0000000000..48f6e233e1
+index 0000000..48f6e23
 --- /dev/null
 +++ b/b/tools/ios-framework/NodeMobile/NodeMobile.cpp
 @@ -0,0 +1,10 @@
@@ -6613,7 +6706,7 @@ index 0000000000..48f6e233e1
 +}
 diff --git a/b/tools/ios-framework/NodeMobile/NodeMobile.h b/b/tools/ios-framework/NodeMobile/NodeMobile.h
 new file mode 100644
-index 0000000000..ee8b96792a
+index 0000000..ee8b967
 --- /dev/null
 +++ b/b/tools/ios-framework/NodeMobile/NodeMobile.h
 @@ -0,0 +1,10 @@
@@ -6629,10 +6722,10 @@ index 0000000000..ee8b96792a
 +#endif
 diff --git a/b/tools/ios-framework/NodeMobile.xcodeproj/project.pbxproj b/b/tools/ios-framework/NodeMobile.xcodeproj/project.pbxproj
 new file mode 100644
-index 0000000000..3b973924f4
+index 0000000..7791df4
 --- /dev/null
 +++ b/b/tools/ios-framework/NodeMobile.xcodeproj/project.pbxproj
-@@ -0,0 +1,496 @@
+@@ -0,0 +1,502 @@
 +// !$*UTF8*$!
 +{
 +	archiveVersion = 1;
@@ -7055,6 +7148,9 @@ index 0000000000..3b973924f4
 +					"-all_load",
 +					"-v",
 +					"-lstdc++",
++					"-lnode_base",
++					"-lmerve",
++					"-lncrypto_engine",
 +				);
 +				PRODUCT_BUNDLE_IDENTIFIER = com.janeasystems.NodeMobile;
 +				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -7093,6 +7189,9 @@ index 0000000000..3b973924f4
 +					"-all_load",
 +					"-v",
 +					"-lstdc++",
++					"-lnode_base",
++					"-lmerve",
++					"-lncrypto_engine",
 +				);
 +				PRODUCT_BUNDLE_IDENTIFIER = com.janeasystems.NodeMobile;
 +				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -7131,7 +7230,7 @@ index 0000000000..3b973924f4
 +}
 diff --git a/b/tools/ios-framework/NodeMobile.xcodeproj/project.xcworkspace/contents.xcworkspacedata b/b/tools/ios-framework/NodeMobile.xcodeproj/project.xcworkspace/contents.xcworkspacedata
 new file mode 100644
-index 0000000000..919434a625
+index 0000000..919434a
 --- /dev/null
 +++ b/b/tools/ios-framework/NodeMobile.xcodeproj/project.xcworkspace/contents.xcworkspacedata
 @@ -0,0 +1,7 @@
@@ -7144,7 +7243,7 @@ index 0000000000..919434a625
 +</Workspace>
 diff --git a/b/tools/ios-framework/NodeMobile.xcodeproj/project.xcworkspace/xcshareddata/IDEWorkspaceChecks.plist b/b/tools/ios-framework/NodeMobile.xcodeproj/project.xcworkspace/xcshareddata/IDEWorkspaceChecks.plist
 new file mode 100644
-index 0000000000..18d981003d
+index 0000000..18d9810
 --- /dev/null
 +++ b/b/tools/ios-framework/NodeMobile.xcodeproj/project.xcworkspace/xcshareddata/IDEWorkspaceChecks.plist
 @@ -0,0 +1,8 @@
@@ -7158,7 +7257,7 @@ index 0000000000..18d981003d
 +</plist>
 diff --git a/b/tools/ios-framework/NodeMobile.xcodeproj/xcuserdata/jbernardo.xcuserdatad/xcschemes/xcschememanagement.plist b/b/tools/ios-framework/NodeMobile.xcodeproj/xcuserdata/jbernardo.xcuserdatad/xcschemes/xcschememanagement.plist
 new file mode 100644
-index 0000000000..5fedcce0a6
+index 0000000..5fedcce
 --- /dev/null
 +++ b/b/tools/ios-framework/NodeMobile.xcodeproj/xcuserdata/jbernardo.xcuserdatad/xcschemes/xcschememanagement.plist
 @@ -0,0 +1,14 @@
@@ -7178,10 +7277,10 @@ index 0000000000..5fedcce0a6
 +</plist>
 diff --git a/b/tools/ios_framework_prepare.sh b/b/tools/ios_framework_prepare.sh
 new file mode 100644
-index 0000000000..eaff425ffc
+index 0000000..9e076d0
 --- /dev/null
 +++ b/b/tools/ios_framework_prepare.sh
-@@ -0,0 +1,267 @@
+@@ -0,0 +1,277 @@
 +#!/bin/bash
 +
 +set -e
@@ -7212,8 +7311,11 @@ index 0000000000..eaff425ffc
 +  "libllhttp.a"
 +  "libnbytes.a"
 +  "libncrypto.a"
++  "libncrypto_engine.a"
 +  "libnghttp2.a"
++  "libmerve.a"
 +  "libnode.a"
++  "libnode_base.a"
 +  "libopenssl.a"
 +  "libsimdjson.a"
 +  "libsimdutf.a"
@@ -7240,6 +7342,10 @@ index 0000000000..eaff425ffc
 +declare -a outputs_x64=("${outputs_common[@]}" "${outputs_x64_only[@]}")
 +declare -a outputs_arm64=("${outputs_common[@]}" "${outputs_arm64_only[@]}")
 +
++fix_host_arch() {
++  python3.12 tools/fix_host_arch.py out
++}
++
 +build_for_arm64_device() {
 +  make clean
 +  GYP_DEFINES="target_arch=arm64 host_os=mac target_os=ios"
@@ -7254,12 +7360,13 @@ index 0000000000..eaff425ffc
 +    --v8-options=--jitless \
 +    --without-node-code-cache \
 +    --without-node-snapshot
++  fix_host_arch
 +  make -j$(getconf _NPROCESSORS_ONLN)
 +
 +  # Move compilation outputs
 +  mkdir -p $TARGET_LIBRARY_PATH/arm64-device
 +  for output_file in "${outputs_arm64[@]}"; do
-+    cp $LIBRARY_PATH/$output_file $TARGET_LIBRARY_PATH/arm64-device/
++    ln -f $LIBRARY_PATH/$output_file $TARGET_LIBRARY_PATH/arm64-device/ 2>/dev/null || cp $LIBRARY_PATH/$output_file $TARGET_LIBRARY_PATH/arm64-device/
 +  done
 +}
 +
@@ -7278,12 +7385,13 @@ index 0000000000..eaff425ffc
 +    --without-node-code-cache \
 +    --without-node-snapshot \
 +    --ios-simulator
++  fix_host_arch
 +  make -j$(getconf _NPROCESSORS_ONLN)
 +
 +  # Move compilation outputs
 +  mkdir -p $TARGET_LIBRARY_PATH/arm64-simulator
 +  for output_file in "${outputs_arm64[@]}"; do
-+      cp $LIBRARY_PATH/$output_file $TARGET_LIBRARY_PATH/arm64-simulator/
++      ln -f $LIBRARY_PATH/$output_file $TARGET_LIBRARY_PATH/arm64-simulator/ 2>/dev/null || cp $LIBRARY_PATH/$output_file $TARGET_LIBRARY_PATH/arm64-simulator/
 +  done
 +}
 +
@@ -7301,12 +7409,13 @@ index 0000000000..eaff425ffc
 +    --v8-options=--jitless \
 +    --without-node-code-cache \
 +    --without-node-snapshot
++  fix_host_arch
 +  arch -x86_64 make -j$(getconf _NPROCESSORS_ONLN)
 +
 +  # Move compilation outputs
 +  mkdir -p $TARGET_LIBRARY_PATH/x64-simulator
 +  for output_file in "${outputs_x64[@]}"; do
-+    cp $LIBRARY_PATH/$output_file $TARGET_LIBRARY_PATH/x64-simulator/
++    ln -f $LIBRARY_PATH/$output_file $TARGET_LIBRARY_PATH/x64-simulator/ 2>/dev/null || cp $LIBRARY_PATH/$output_file $TARGET_LIBRARY_PATH/x64-simulator/
 +  done
 +}
 +
@@ -7451,7 +7560,7 @@ index 0000000000..eaff425ffc
 +cd "$ROOT"
 diff --git a/b/tools/mobile-test/android/node-android-proxy.sh b/b/tools/mobile-test/android/node-android-proxy.sh
 new file mode 100644
-index 0000000000..3b9dac2a69
+index 0000000..3b9dac2
 --- /dev/null
 +++ b/b/tools/mobile-test/android/node-android-proxy.sh
 @@ -0,0 +1,37 @@
@@ -7495,7 +7604,7 @@ index 0000000000..3b9dac2a69
 \ No newline at end of file
 diff --git a/b/tools/mobile-test/android/prepare-android-test.sh b/b/tools/mobile-test/android/prepare-android-test.sh
 new file mode 100644
-index 0000000000..0a3d25e5ae
+index 0000000..0a3d25e
 --- /dev/null
 +++ b/b/tools/mobile-test/android/prepare-android-test.sh
 @@ -0,0 +1,56 @@
@@ -7558,7 +7667,7 @@ index 0000000000..0a3d25e5ae
 \ No newline at end of file
 diff --git a/b/tools/mobile-test/android/testnode/.gitignore b/b/tools/mobile-test/android/testnode/.gitignore
 new file mode 100644
-index 0000000000..39fb081a42
+index 0000000..39fb081
 --- /dev/null
 +++ b/b/tools/mobile-test/android/testnode/.gitignore
 @@ -0,0 +1,9 @@
@@ -7573,14 +7682,14 @@ index 0000000000..39fb081a42
 +.externalNativeBuild
 diff --git a/b/tools/mobile-test/android/testnode/app/.gitignore b/b/tools/mobile-test/android/testnode/app/.gitignore
 new file mode 100644
-index 0000000000..796b96d1c4
+index 0000000..796b96d
 --- /dev/null
 +++ b/b/tools/mobile-test/android/testnode/app/.gitignore
 @@ -0,0 +1 @@
 +/build
 diff --git a/b/tools/mobile-test/android/testnode/app/CMakeLists.txt b/b/tools/mobile-test/android/testnode/app/CMakeLists.txt
 new file mode 100644
-index 0000000000..e981b73b23
+index 0000000..e981b73
 --- /dev/null
 +++ b/b/tools/mobile-test/android/testnode/app/CMakeLists.txt
 @@ -0,0 +1,59 @@
@@ -7646,7 +7755,7 @@ index 0000000000..e981b73b23
 \ No newline at end of file
 diff --git a/b/tools/mobile-test/android/testnode/app/build.gradle b/b/tools/mobile-test/android/testnode/app/build.gradle
 new file mode 100644
-index 0000000000..55bc2a551b
+index 0000000..55bc2a5
 --- /dev/null
 +++ b/b/tools/mobile-test/android/testnode/app/build.gradle
 @@ -0,0 +1,82 @@
@@ -7734,7 +7843,7 @@ index 0000000000..55bc2a551b
 +}
 diff --git a/b/tools/mobile-test/android/testnode/app/proguard-rules.pro b/b/tools/mobile-test/android/testnode/app/proguard-rules.pro
 new file mode 100644
-index 0000000000..995ee54f0a
+index 0000000..995ee54
 --- /dev/null
 +++ b/b/tools/mobile-test/android/testnode/app/proguard-rules.pro
 @@ -0,0 +1,25 @@
@@ -7765,7 +7874,7 @@ index 0000000000..995ee54f0a
 +#-renamesourcefileattribute SourceFile
 diff --git a/b/tools/mobile-test/android/testnode/app/src/androidTest/assets/smoke.js b/b/tools/mobile-test/android/testnode/app/src/androidTest/assets/smoke.js
 new file mode 100644
-index 0000000000..b72fc3a073
+index 0000000..b72fc3a
 --- /dev/null
 +++ b/b/tools/mobile-test/android/testnode/app/src/androidTest/assets/smoke.js
 @@ -0,0 +1,55 @@
@@ -7826,7 +7935,7 @@ index 0000000000..b72fc3a073
 +});
 diff --git a/b/tools/mobile-test/android/testnode/app/src/androidTest/java/nodejsmobile/test/testnode/NodeSmokeTest.java b/b/tools/mobile-test/android/testnode/app/src/androidTest/java/nodejsmobile/test/testnode/NodeSmokeTest.java
 new file mode 100644
-index 0000000000..b440e8e109
+index 0000000..b440e8e
 --- /dev/null
 +++ b/b/tools/mobile-test/android/testnode/app/src/androidTest/java/nodejsmobile/test/testnode/NodeSmokeTest.java
 @@ -0,0 +1,89 @@
@@ -7921,7 +8030,7 @@ index 0000000000..b440e8e109
 +}
 diff --git a/b/tools/mobile-test/android/testnode/app/src/main/AndroidManifest.xml b/b/tools/mobile-test/android/testnode/app/src/main/AndroidManifest.xml
 new file mode 100644
-index 0000000000..76a0814bf2
+index 0000000..76a0814
 --- /dev/null
 +++ b/b/tools/mobile-test/android/testnode/app/src/main/AndroidManifest.xml
 @@ -0,0 +1,24 @@
@@ -7951,7 +8060,7 @@ index 0000000000..76a0814bf2
 +</manifest>
 diff --git a/b/tools/mobile-test/android/testnode/app/src/main/assets/main-test.js b/b/tools/mobile-test/android/testnode/app/src/main/assets/main-test.js
 new file mode 100644
-index 0000000000..d307528ab6
+index 0000000..d307528
 --- /dev/null
 +++ b/b/tools/mobile-test/android/testnode/app/src/main/assets/main-test.js
 @@ -0,0 +1,22 @@
@@ -7979,7 +8088,7 @@ index 0000000000..d307528ab6
 +process.exit = remappedExit;
 diff --git a/b/tools/mobile-test/android/testnode/app/src/main/cpp/native-lib.cpp b/b/tools/mobile-test/android/testnode/app/src/main/cpp/native-lib.cpp
 new file mode 100644
-index 0000000000..4e3901665f
+index 0000000..4e39016
 --- /dev/null
 +++ b/b/tools/mobile-test/android/testnode/app/src/main/cpp/native-lib.cpp
 @@ -0,0 +1,260 @@
@@ -8246,7 +8355,7 @@ index 0000000000..4e3901665f
 \ No newline at end of file
 diff --git a/b/tools/mobile-test/android/testnode/app/src/main/java/nodejsmobile/test/testnode/MainActivity.java b/b/tools/mobile-test/android/testnode/app/src/main/java/nodejsmobile/test/testnode/MainActivity.java
 new file mode 100644
-index 0000000000..e63ed3fd0e
+index 0000000..e63ed3f
 --- /dev/null
 +++ b/b/tools/mobile-test/android/testnode/app/src/main/java/nodejsmobile/test/testnode/MainActivity.java
 @@ -0,0 +1,180 @@
@@ -8432,7 +8541,7 @@ index 0000000000..e63ed3fd0e
 +}
 diff --git a/b/tools/mobile-test/android/testnode/app/src/main/res/layout/activity_main.xml b/b/tools/mobile-test/android/testnode/app/src/main/res/layout/activity_main.xml
 new file mode 100644
-index 0000000000..2b1bb68eb1
+index 0000000..2b1bb68
 --- /dev/null
 +++ b/b/tools/mobile-test/android/testnode/app/src/main/res/layout/activity_main.xml
 @@ -0,0 +1,13 @@
@@ -8451,7 +8560,7 @@ index 0000000000..2b1bb68eb1
 +</FrameLayout>
 diff --git a/b/tools/mobile-test/android/testnode/app/src/main/res/values/colors.xml b/b/tools/mobile-test/android/testnode/app/src/main/res/values/colors.xml
 new file mode 100644
-index 0000000000..3ab3e9cbce
+index 0000000..3ab3e9c
 --- /dev/null
 +++ b/b/tools/mobile-test/android/testnode/app/src/main/res/values/colors.xml
 @@ -0,0 +1,6 @@
@@ -8463,7 +8572,7 @@ index 0000000000..3ab3e9cbce
 +</resources>
 diff --git a/b/tools/mobile-test/android/testnode/app/src/main/res/values/strings.xml b/b/tools/mobile-test/android/testnode/app/src/main/res/values/strings.xml
 new file mode 100644
-index 0000000000..1a068858ed
+index 0000000..1a06885
 --- /dev/null
 +++ b/b/tools/mobile-test/android/testnode/app/src/main/res/values/strings.xml
 @@ -0,0 +1,3 @@
@@ -8472,7 +8581,7 @@ index 0000000000..1a068858ed
 +</resources>
 diff --git a/b/tools/mobile-test/android/testnode/app/src/main/res/values/styles.xml b/b/tools/mobile-test/android/testnode/app/src/main/res/values/styles.xml
 new file mode 100644
-index 0000000000..9785e0c97c
+index 0000000..9785e0c
 --- /dev/null
 +++ b/b/tools/mobile-test/android/testnode/app/src/main/res/values/styles.xml
 @@ -0,0 +1,8 @@
@@ -8486,7 +8595,7 @@ index 0000000000..9785e0c97c
 +</resources>
 diff --git a/b/tools/mobile-test/android/testnode/build.gradle b/b/tools/mobile-test/android/testnode/build.gradle
 new file mode 100644
-index 0000000000..253e4ae072
+index 0000000..253e4ae
 --- /dev/null
 +++ b/b/tools/mobile-test/android/testnode/build.gradle
 @@ -0,0 +1,5 @@
@@ -8497,7 +8606,7 @@ index 0000000000..253e4ae072
 +}
 diff --git a/b/tools/mobile-test/android/testnode/gradle/wrapper/gradle-wrapper.properties b/b/tools/mobile-test/android/testnode/gradle/wrapper/gradle-wrapper.properties
 new file mode 100644
-index 0000000000..57d99a5be9
+index 0000000..57d99a5
 --- /dev/null
 +++ b/b/tools/mobile-test/android/testnode/gradle/wrapper/gradle-wrapper.properties
 @@ -0,0 +1,6 @@
@@ -8509,7 +8618,7 @@ index 0000000000..57d99a5be9
 +distributionUrl=https\://services.gradle.org/distributions/gradle-8.7-bin.zip
 diff --git a/b/tools/mobile-test/android/testnode/gradle.properties b/b/tools/mobile-test/android/testnode/gradle.properties
 new file mode 100644
-index 0000000000..4041193dc4
+index 0000000..4041193
 --- /dev/null
 +++ b/b/tools/mobile-test/android/testnode/gradle.properties
 @@ -0,0 +1,21 @@
@@ -8536,7 +8645,7 @@ index 0000000000..4041193dc4
 +android.useAndroidX=true
 diff --git a/b/tools/mobile-test/android/testnode/gradlew b/b/tools/mobile-test/android/testnode/gradlew
 new file mode 100644
-index 0000000000..9d82f78915
+index 0000000..9d82f78
 --- /dev/null
 +++ b/b/tools/mobile-test/android/testnode/gradlew
 @@ -0,0 +1,160 @@
@@ -8702,7 +8811,7 @@ index 0000000000..9d82f78915
 +exec "$JAVACMD" "${JVM_OPTS[@]}" -classpath "$CLASSPATH" org.gradle.wrapper.GradleWrapperMain "$@"
 diff --git a/b/tools/mobile-test/android/testnode/gradlew.bat b/b/tools/mobile-test/android/testnode/gradlew.bat
 new file mode 100644
-index 0000000000..8a0b282aa6
+index 0000000..8a0b282
 --- /dev/null
 +++ b/b/tools/mobile-test/android/testnode/gradlew.bat
 @@ -0,0 +1,90 @@
@@ -8798,7 +8907,7 @@ index 0000000000..8a0b282aa6
 +:omega
 diff --git a/b/tools/mobile-test/android/testnode/settings.gradle b/b/tools/mobile-test/android/testnode/settings.gradle
 new file mode 100644
-index 0000000000..1437c20934
+index 0000000..1437c20
 --- /dev/null
 +++ b/b/tools/mobile-test/android/testnode/settings.gradle
 @@ -0,0 +1,17 @@
@@ -8821,7 +8930,7 @@ index 0000000000..1437c20934
 +include ':app'
 diff --git a/b/tools/mobile-test/ios/node-ios-proxy.sh b/b/tools/mobile-test/ios/node-ios-proxy.sh
 new file mode 100644
-index 0000000000..7c9afe92c6
+index 0000000..7c9afe9
 --- /dev/null
 +++ b/b/tools/mobile-test/ios/node-ios-proxy.sh
 @@ -0,0 +1,32 @@
@@ -8859,7 +8968,7 @@ index 0000000000..7c9afe92c6
 +exit $OUTPUT_VALUE
 diff --git a/b/tools/mobile-test/ios/prepare-ios-tests.sh b/b/tools/mobile-test/ios/prepare-ios-tests.sh
 new file mode 100644
-index 0000000000..ede761ceaa
+index 0000000..ede761c
 --- /dev/null
 +++ b/b/tools/mobile-test/ios/prepare-ios-tests.sh
 @@ -0,0 +1,28 @@
@@ -8893,7 +9002,7 @@ index 0000000000..ede761ceaa
 +exit ${PIPESTATUS[0]}
 diff --git a/b/tools/mobile-test/ios/testnode/testnode/AppDelegate.h b/b/tools/mobile-test/ios/testnode/testnode/AppDelegate.h
 new file mode 100644
-index 0000000000..3f627fa979
+index 0000000..3f627fa
 --- /dev/null
 +++ b/b/tools/mobile-test/ios/testnode/testnode/AppDelegate.h
 @@ -0,0 +1,14 @@
@@ -8913,7 +9022,7 @@ index 0000000000..3f627fa979
 +
 diff --git a/b/tools/mobile-test/ios/testnode/testnode/AppDelegate.m b/b/tools/mobile-test/ios/testnode/testnode/AppDelegate.m
 new file mode 100644
-index 0000000000..b7321cb599
+index 0000000..b7321cb
 --- /dev/null
 +++ b/b/tools/mobile-test/ios/testnode/testnode/AppDelegate.m
 @@ -0,0 +1,48 @@
@@ -8967,7 +9076,7 @@ index 0000000000..b7321cb599
 +@end
 diff --git a/b/tools/mobile-test/ios/testnode/testnode/Assets.xcassets/AppIcon.appiconset/Contents.json b/b/tools/mobile-test/ios/testnode/testnode/Assets.xcassets/AppIcon.appiconset/Contents.json
 new file mode 100644
-index 0000000000..d8db8d65fd
+index 0000000..d8db8d6
 --- /dev/null
 +++ b/b/tools/mobile-test/ios/testnode/testnode/Assets.xcassets/AppIcon.appiconset/Contents.json
 @@ -0,0 +1,98 @@
@@ -9072,7 +9181,7 @@ index 0000000000..d8db8d65fd
 \ No newline at end of file
 diff --git a/b/tools/mobile-test/ios/testnode/testnode/Base.lproj/LaunchScreen.storyboard b/b/tools/mobile-test/ios/testnode/testnode/Base.lproj/LaunchScreen.storyboard
 new file mode 100644
-index 0000000000..f83f6fd581
+index 0000000..f83f6fd
 --- /dev/null
 +++ b/b/tools/mobile-test/ios/testnode/testnode/Base.lproj/LaunchScreen.storyboard
 @@ -0,0 +1,25 @@
@@ -9103,7 +9212,7 @@ index 0000000000..f83f6fd581
 +</document>
 diff --git a/b/tools/mobile-test/ios/testnode/testnode/Base.lproj/Main.storyboard b/b/tools/mobile-test/ios/testnode/testnode/Base.lproj/Main.storyboard
 new file mode 100644
-index 0000000000..d7c78a1255
+index 0000000..d7c78a1
 --- /dev/null
 +++ b/b/tools/mobile-test/ios/testnode/testnode/Base.lproj/Main.storyboard
 @@ -0,0 +1,24 @@
@@ -9133,7 +9242,7 @@ index 0000000000..d7c78a1255
 +</document>
 diff --git a/b/tools/mobile-test/ios/testnode/testnode/Info.plist b/b/tools/mobile-test/ios/testnode/testnode/Info.plist
 new file mode 100644
-index 0000000000..16be3b6811
+index 0000000..16be3b6
 --- /dev/null
 +++ b/b/tools/mobile-test/ios/testnode/testnode/Info.plist
 @@ -0,0 +1,45 @@
@@ -9184,7 +9293,7 @@ index 0000000000..16be3b6811
 +</plist>
 diff --git a/b/tools/mobile-test/ios/testnode/testnode/NodeRunner.hpp b/b/tools/mobile-test/ios/testnode/testnode/NodeRunner.hpp
 new file mode 100644
-index 0000000000..18d9d08b0f
+index 0000000..18d9d08
 --- /dev/null
 +++ b/b/tools/mobile-test/ios/testnode/testnode/NodeRunner.hpp
 @@ -0,0 +1,14 @@
@@ -9204,7 +9313,7 @@ index 0000000000..18d9d08b0f
 +#endif /* NodeRunner_h */
 diff --git a/b/tools/mobile-test/ios/testnode/testnode/NodeRunner.mm b/b/tools/mobile-test/ios/testnode/testnode/NodeRunner.mm
 new file mode 100644
-index 0000000000..da981a0daf
+index 0000000..da981a0
 --- /dev/null
 +++ b/b/tools/mobile-test/ios/testnode/testnode/NodeRunner.mm
 @@ -0,0 +1,72 @@
@@ -9282,7 +9391,7 @@ index 0000000000..da981a0daf
 +@end
 diff --git a/b/tools/mobile-test/ios/testnode/testnode/ViewController.h b/b/tools/mobile-test/ios/testnode/testnode/ViewController.h
 new file mode 100644
-index 0000000000..28c21a54e1
+index 0000000..28c21a5
 --- /dev/null
 +++ b/b/tools/mobile-test/ios/testnode/testnode/ViewController.h
 @@ -0,0 +1,12 @@
@@ -9300,7 +9409,7 @@ index 0000000000..28c21a54e1
 +
 diff --git a/b/tools/mobile-test/ios/testnode/testnode/ViewController.m b/b/tools/mobile-test/ios/testnode/testnode/ViewController.m
 new file mode 100644
-index 0000000000..fedd59d148
+index 0000000..fedd59d
 --- /dev/null
 +++ b/b/tools/mobile-test/ios/testnode/testnode/ViewController.m
 @@ -0,0 +1,26 @@
@@ -9332,7 +9441,7 @@ index 0000000000..fedd59d148
 +@end
 diff --git a/b/tools/mobile-test/ios/testnode/testnode/main.m b/b/tools/mobile-test/ios/testnode/testnode/main.m
 new file mode 100644
-index 0000000000..1634102360
+index 0000000..1634102
 --- /dev/null
 +++ b/b/tools/mobile-test/ios/testnode/testnode/main.m
 @@ -0,0 +1,56 @@
@@ -9394,7 +9503,7 @@ index 0000000000..1634102360
 +}
 diff --git a/b/tools/mobile-test/ios/testnode/testnode.xcodeproj/project.pbxproj b/b/tools/mobile-test/ios/testnode/testnode.xcodeproj/project.pbxproj
 new file mode 100644
-index 0000000000..5c4df5f68d
+index 0000000..5c4df5f
 --- /dev/null
 +++ b/b/tools/mobile-test/ios/testnode/testnode.xcodeproj/project.pbxproj
 @@ -0,0 +1,387 @@
@@ -9786,7 +9895,7 @@ index 0000000000..5c4df5f68d
 +	rootObject = 3308AA391FB2376800BEB534 /* Project object */;
 +}
 diff --git a/a/tools/test.py b/b/tools/test.py
-index e2e1a0257d..0ac28c50c8 100644
+index e2e1a02..0ac28c5 100644
 --- a/a/tools/test.py
 +++ b/b/tools/test.py
 @@ -1749,6 +1749,12 @@ def Main():
@@ -9803,7 +9912,7 @@ index e2e1a0257d..0ac28c50c8 100644
          test_list = root.ListTests([], path, context, arch, mode)
          unclassified_tests += test_list
 diff --git a/a/tools/v8_gypfiles/toolchain.gypi b/b/tools/v8_gypfiles/toolchain.gypi
-index e614c39a6b..711428f898 100644
+index e614c39..711428f 100644
 --- a/a/tools/v8_gypfiles/toolchain.gypi
 +++ b/b/tools/v8_gypfiles/toolchain.gypi
 @@ -598,6 +598,20 @@
@@ -9828,7 +9937,7 @@ index e614c39a6b..711428f898 100644
      'configurations': {
        'Debug': {
 diff --git a/a/tools/v8_gypfiles/v8.gyp b/b/tools/v8_gypfiles/v8.gyp
-index 370001847e..11afe616d3 100644
+index 3700018..11afe61 100644
 --- a/a/tools/v8_gypfiles/v8.gyp
 +++ b/b/tools/v8_gypfiles/v8.gyp
 @@ -1184,7 +1184,7 @@

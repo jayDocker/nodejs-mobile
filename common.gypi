@@ -824,6 +824,7 @@
             'xcode_settings': {
               'SDKROOT': 'macosx',
               'MACOSX_DEPLOYMENT_TARGET': '13.5',   # Use macOS deployment target for host tools
+              'ARCHS': ['x86_64'],                  # default ARCHS is i386 in xcode_emulation
               'WARNING_CFLAGS': [
                 '-Wall',
                 '-Wendif-labels',

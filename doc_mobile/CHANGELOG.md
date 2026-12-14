@@ -42,6 +42,14 @@
 
 * Updates the node engine version to 24.23.0
 * Android builds use 16KB page size ([#154](https://github.com/nodejs-mobile/nodejs-mobile/pull/154))
+* Fixes the iOS framework build on Node 24: host tools build for x86_64,
+  the split static libs (`libnode_base`, `libmerve`, `libncrypto_engine`) are
+  linked into the framework. Validated end to end on arm64 device, arm64 and
+  x64 simulator slices, and the combined `NodeMobile.xcframework`.
+* Fixes worker env-var cloning on Android, where bionic strips variables that
+  enumerate but cannot be resolved (e.g. `LD_PRELOAD`).
+* Adds an Android emulator instrumentation smoke job and a reproducible
+  build recipe (see the `recipe` branch).
 
 
 <a id="24.5.0+16kb-fix"></a>

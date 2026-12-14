@@ -19,7 +19,7 @@ diff -rq --strip-trailing-cr /tmp/node-v24.23.0 /tmp/export | grep '^Files '
 
 | File | Change |
 | --- | --- |
-| `common.gypi` | Add `ios` platform branches (deployment target 14.0, host tools use the macOS SDK), fix `-m32`/`-m64` conditions for cross builds (nodejs/node#57748). |
+| `common.gypi` | Add `ios` platform branches (deployment target 14.0, host tools use the macOS SDK), default host `ARCHS` to `x86_64` (xcode_emulation otherwise picks i386), fix `-m32`/`-m64` conditions for cross builds (nodejs/node#57748). |
 | `node.gyp` | iOS static-library snapshot stub handling, skip `cctest` for Android shared builds, add `ios` to js2c / large-code-pages OS lists. |
 | `node.gypi` | Link `CoreFoundation`/`Security` on iOS, restrict `openssl-cli` to non-mobile targets, define `NODE_MOBILE` for Android/iOS. |
 | `configure.py` | Add `--ios-simulator`, map `--dest-os=ios` to GYP `OS=ios`. |
@@ -82,11 +82,13 @@ diff -rq --strip-trailing-cr /tmp/node-v24.23.0 /tmp/export | grep '^Files '
 | `android-patches/` | Build-time patches (see constraints below). |
 | `tools/android_build.sh` | Builds and copies `libnode.so` per ABI. |
 | `tools/copy_libnode_headers.sh` | Stages headers for the mobile SDK layout. |
-| `tools/ios_framework_prepare.sh` | Builds and packages `NodeMobile.xcframework`. |
-| `tools/ios-framework/` | Xcode project and Objective-C++ wrapper for iOS. |
+| `tools/ios_framework_prepare.sh` | Builds and packages `NodeMobile.xcframework`; stages the split static libs (`libnode_base`, `libmerve`, `libncrypto_engine`) via hardlinks. |
+| `tools/fix_host_arch.py` | Rewrites generated nested `*.host.mk` so host tools build for `x86_64` instead of gyp's i386 default. |
+| `tools/ios-framework/` | Xcode project and Objective-C++ wrapper for iOS (links the split static libs). |
 | `tools/mobile-test/` | Android/iOS device test bundles and helper scripts. |
 | `doc_mobile/` | Mobile-specific documentation, changelog, releasing notes. |
-| `.github/workflows/build-mobile.yml` | Android (3 ABIs) and iOS CI builds. |
+| `.github/workflows/build-mobile.yml` | Android (3 ABIs, 16KB pages, emulator smoke) and hosted iOS builds. |
+| `.github/workflows/ios-framework.yml` | Self-hosted iOS lane: builds one slice per dispatch from the tunnel-staged tree. |
 | `README.md` | Moved to the mobile project description. |
 
 ## Upgrade procedure

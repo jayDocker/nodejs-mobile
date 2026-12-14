@@ -15,7 +15,7 @@ old = "\n\ti386 \\\n"
 new = "\n\tx86_64 \\\n"
 
 patched = 0
-for path in glob.glob(root + "/*.host.mk"):
+for path in glob.glob(root + "/**/*.host.mk", recursive=True):
     text = open(path).read()
     updated = text.replace(old, new)
     if updated != text:
